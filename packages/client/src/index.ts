@@ -15,24 +15,6 @@ import {
 } from "./resource-transfer";
 export type { ResourceUploadProgressOptions };
 
-export type TolariaDuplicateMemo = {
-  memoId: string;
-  notebookId: string;
-  createdAt: string;
-  updatedAt: string;
-  resourceCount: number;
-};
-export type TolariaDuplicateGroup = {
-  title: string;
-  sourceUpdatedAt: string | null;
-  keep: TolariaDuplicateMemo;
-  duplicates: TolariaDuplicateMemo[];
-};
-export type TolariaDuplicatePreview = {
-  groups: TolariaDuplicateGroup[];
-  total: number;
-};
-
 import { createPluginCapabilities } from './plugin-capabilities';
 import type {
   CompanionMemory,
@@ -132,11 +114,6 @@ import type {
   InfographicAgentEvent,
   InfographicAgentRequest,
   AiTagSuggestionsRequestInput,
-  AiJevSettings,
-  AiJevSettingsUpdateInput,
-  AiNotebookClassificationInput,
-  AiNotebookClassificationResult,
-  AiPreparedJev,
   SyncBootstrapResponse,
   SyncChange,
   SyncChangesResponse,
@@ -762,44 +739,6 @@ export const createEdgeEverClient = (options: EdgeEverClientOptions = {}) => {
       return request<AiSettings>(`/api/v1/ai/settings${search}`);
     },
 
-    getJevSettings: () => request<AiJevSettings>("/api/v1/ai/jev-settings"),
-
-    updateJevSettings: (payload: AiJevSettingsUpdateInput) =>
-      request<AiJevSettings>("/api/v1/ai/jev-settings", {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      }),
-
-    testJevSettings: async (signal?: AbortSignal) => {
-      const raw = await request<unknown>("/api/v1/ai/jev/prepare", { method: "POST", body: "{}", signal });
-      const { parsePreparedJev, testJevConnection } = await import("./jev-direct");
-      const prepared = parsePreparedJev(raw);
-      if (!prepared) throw new ApiRequestError("The JEV prepare response is invalid", 502, "jev_prepare_invalid");
-      return testJevConnection(prepared, { fetch: providerFetch(), signal: signal ?? AbortSignal.timeout(20_000) });
-    },
-
-    classifyNotebookWithJev: (input: AiNotebookClassificationInput, signal?: AbortSignal) =>
-      runDirectAi({
-        signal,
-        prepare: async () => {
-          const { context, response } = await send("/api/v1/ai/jev/prepare", {
-            method: "POST", body: "{}", signal,
-          });
-          if (response.ok) {
-            const { parsePreparedJev } = await import("./jev-direct");
-            const prepared = parsePreparedJev(await response.json());
-            if (!prepared) throw new ApiRequestError("The JEV prepare response is invalid", 502, "jev_prepare_invalid");
-            return prepared;
-          }
-          if (response.status !== 404) await throwRequestError(context, response);
-          return null;
-        },
-        run: async (prepared) => {
-          const { classifyNotebookDirect } = await import("./jev-direct");
-          return classifyNotebookDirect(prepared, input, { fetch: providerFetch(), signal });
-        },
-      }),
-
     getAiTranscriptionSettings: () =>
       request<AiTranscriptionSettings>("/api/v1/ai/transcription-settings"),
 
@@ -1286,16 +1225,6 @@ export const createEdgeEverClient = (options: EdgeEverClientOptions = {}) => {
     getImportCapabilities: () => request<{ protocolVersion: number; maxBatchSize: number; formats: string[]; importContext: string; accountId: string | null }>("/api/v1/imports/capabilities"),
 
     importMemos: (payload: ImportMemosInput) => request<ImportMemosResponse>("/api/v1/imports/memos", { method: "POST", body: JSON.stringify(payload) }),
-
-    previewTolariaImport: (payload: { importId: string; notes: Array<{ externalId: string; title: string; updatedAt?: string | null }> }) =>
-      request<{ existingExternalIds: string[] }>("/api/v1/imports/tolaria-preview", { method: "POST", body: JSON.stringify(payload) }),
-
-    getTolariaDuplicates: () => request<TolariaDuplicatePreview>("/api/v1/imports/tolaria-duplicates"),
-
-    trashTolariaDuplicates: (memoIds: string[]) => request<{ ok: true; trashed: number }>("/api/v1/imports/tolaria-duplicates/trash", {
-      method: "POST",
-      body: JSON.stringify({ confirm: true, memoIds }),
-    }),
 
     createMemo: (payload: {
       notebookId: string;
