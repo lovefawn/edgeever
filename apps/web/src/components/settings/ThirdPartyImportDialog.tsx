@@ -199,6 +199,8 @@ export const ThirdPartyImportDialog = ({ controller, onOpenMemo }: { controller:
   };
   const remainingFolders = state.format === "tolaria" ? state.folders.filter(folder => resolveFolderTarget(folder.key).isNew) : state.folders;
   const showingRemaining = state.format === "tolaria" && state.phase === "ready" && Boolean(state.tolariaPreview);
+  const progressCounts = state.phase === "running" || state.phase === "finished" ? state.progress?.counts : undefined;
+  const outcomeNotes = state.format === "tolaria" && state.tolariaPreview ? state.tolariaPreview.remainingNotes : summary?.notes ?? 0;
   const notebookCount = state.format === "tolaria" && state.phase === "ready" ? remainingFolders.length : summary?.notebooks ?? 0;
   const noteCount = showingRemaining ? state.tolariaPreview!.remainingNotes : summary?.notes ?? 0;
   const resourceCount = showingRemaining ? state.tolariaPreview!.remainingResources : summary?.resources ?? 0;
@@ -362,13 +364,21 @@ export const ThirdPartyImportDialog = ({ controller, onOpenMemo }: { controller:
           {summary && !spreadsheet ? (
             <div className="space-y-2">
               <dl className="grid grid-cols-3 gap-3 rounded-xl border border-border/60 bg-muted/30 p-4 text-center">
-                {([ ["notebooks", notebookCount], ["notes", noteCount], ["resources", resourceCount] ] as const).map(([label, count]) => (
-                  <div key={label} className="space-y-1">
-                    <dd className="text-2xl font-semibold tracking-tight tabular-nums text-foreground">{count.toLocaleString()}</dd>
-                    <dt className="text-xs text-muted-foreground">{t(`noteImport.${label}`)}</dt>
-                  </div>
-                ))}
+                {([ ["notebooks", notebookCount], ["notes", noteCount], ["resources", resourceCount] ] as const).map(([label, count]) => {
+                  const progressCount = progressCounts?.[label];
+                  return (
+                    <div key={label} className="space-y-1">
+                      <dd className={`${progressCount ? "text-xl" : "text-2xl"} font-semibold tracking-tight tabular-nums text-foreground`}>
+                        {progressCount ? `${progressCount.completed.toLocaleString()} / ${progressCount.total.toLocaleString()}` : count.toLocaleString()}
+                      </dd>
+                      <dt className="text-xs text-muted-foreground">{t(`noteImport.${label}`)}</dt>
+                    </div>
+                  );
+                })}
               </dl>
+              {progressCounts ? (
+                <p className="text-right text-[11px] text-muted-foreground">{t("noteImport.importedOfTotal")}</p>
+              ) : null}
               {state.format === "tolaria" && state.phase === "ready" ? (
                 <p className="text-xs text-muted-foreground">{t("noteImport.remainingImportHint")}</p>
               ) : null}
@@ -481,7 +491,7 @@ export const ThirdPartyImportDialog = ({ controller, onOpenMemo }: { controller:
           {state.outcome ? (
             <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-4" role="status">
               <p className="flex items-center gap-2 text-sm font-medium">
-                {state.outcome.completed === summary?.notes && !hasWarningsOrErrors ? (
+                {state.outcome.completed === outcomeNotes && !hasWarningsOrErrors ? (
                   <CheckCircle2 className="size-4 text-emerald-600" />
                 ) : (
                   <TriangleAlert className="size-4 text-amber-600" />
@@ -489,10 +499,10 @@ export const ThirdPartyImportDialog = ({ controller, onOpenMemo }: { controller:
                 {t(
                   state.outcome.cancelled
                     ? "noteImport.cancelled"
-                    : state.outcome.completed === summary?.notes
+                    : state.outcome.completed === outcomeNotes
                       ? "noteImport.complete"
                       : "noteImport.incomplete",
-                  { completed: state.outcome.completed, total: summary?.notes ?? 0 }
+                  { completed: state.outcome.completed, total: outcomeNotes }
                 )}
               </p>
               {state.outcome.syncPending ? <p className="text-xs text-amber-700">{t("noteImport.syncPending")}</p> : null}
