@@ -11,6 +11,8 @@ import { ImportByteStore } from "./byte-store";
 import { createClientUuid } from "../client-id";
 
 const isSiYuanAsset = (path: string) => path.split("/").includes("assets");
+const isVaultFormat = (format: ImportFormat) => format === "obsidian" || format === "tolaria";
+const isTolariaAttachmentMarkdown = (path: string) => path.split("/").slice(0, -1).includes("attachments");
 
 type RawItem = { key: string; entryKey: string; title: string; props: Record<string, string> };
 const readRaw = (text: string) => {
@@ -53,7 +55,7 @@ export class NoteImportSession {
       }
       return path;
     }
-    path ||= this.format === "obsidian" ? "Obsidian" : "Joplin";
+    path ||= this.format === "obsidian" ? "Obsidian" : this.format === "tolaria" ? "Tolaria" : "Joplin";
     let current = "";
     for (const name of path.split("/")) {
       const parent = current;
@@ -93,6 +95,20 @@ export class NoteImportSession {
   }
   async scan(signal?: AbortSignal, progress?: (path: string) => void): Promise<ImportSummary> {
     try {
+      if (this.format === "docx") {
+        const { readDocx } = await import("./docx");
+        for (const [i, { path }] of this.sources.files.entries()) {
+          signal?.throwIfAborted();
+          progress?.(path);
+          const document = await readDocx(i, this.sources, this.index, signal);
+          if (!document) continue;
+          const { entryKey, contentMarkdown, resources, references } = document;
+          const note = { key: "", path, entryKey, notebookKey: "", title: stem(path), tags: [], resources, references };
+          await this.saveNote(note);
+          await this.index.put("raw", `docx:${note.key}`, contentMarkdown);
+        }
+        return this.summary();
+      }
       if (this.format === "markdown" && !this.options.markdownRootName) await this.index.put("alias", MARKDOWN_DESTINATION_REQUIRED, true);
       await this.sources.scan(signal, progress, this.format === "notion");
       for await (const entry of indexItems<SourceEntry>(this.index, "entry")) {
@@ -141,8 +157,9 @@ export class NoteImportSession {
           if (this.format === "joplin") {
             if (!await this.rawBinaryId(entry)) await this.indexRaw(entry, signal);
           } else {
-            // Markdown in a SiYuan assets directory is read only as an attachment.
+            // Markdown in a SiYuan assets directory or a Tolaria attachments folder is an attachment, not a note.
             if (this.format === "siyuan" && isSiYuanAsset(entry.path)) continue;
+            if (this.format === "tolaria" && isTolariaAttachmentMarkdown(entry.path)) continue;
             const markdown = await this.sources.text(entry, signal);
             const meta = await readMarkdownMetadata(markdown, stem(entry.path), this.index, entry.path, this.format);
             const note: ImportNote = { key: "", path: entry.path, entryKey: entry.key, notebookKey: await this.notebook(dirname(entry.path)), resources: [], ...meta };
@@ -202,7 +219,7 @@ export class NoteImportSession {
           await this.index.put("note", note.key, note);
         }
       }
-      if ((this.format === "obsidian" && this.options.includeUnreferencedAttachments !== false) || this.format === "notion") {
+      if ((isVaultFormat(this.format) && this.options.includeUnreferencedAttachments !== false) || this.format === "notion") {
         for await (const entry of indexItems<SourceEntry>(this.index, "entry")) {
           signal?.throwIfAborted();
           // Import recognizable user documents/media, never hidden/config/cache files.
@@ -239,6 +256,9 @@ export class NoteImportSession {
       signal?.throwIfAborted();
       await addIssue(this.index, "invalidArchive", "", "error", error instanceof Error ? error.message : String(error));
     }
+    return this.summary();
+  }
+  private async summary(): Promise<ImportSummary> {
     let resources = 0, errors = 0, warnings = 0;
     for await (const note of indexItems<ImportNote>(this.index, "note")) resources += note.resources.length;
     for await (const issue of indexItems<ImportIssue>(this.index, "issue")) {
@@ -333,10 +353,11 @@ export class NoteImportSession {
       if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href)) throw new Error("outsideRoot");
       const relative = normalPath(href.startsWith("/") ? href.slice(1) : [dirname(note.entryKey), href].filter(Boolean).join("/"));
       const explicitRelative = /^\.\.?\//.test(href);
-      const source = this.format === "obsidian" ? await this.index.get<SourceEntry>("entry", note.entryKey) : undefined;
+      const vault = isVaultFormat(this.format);
+      const source = vault ? await this.index.get<SourceEntry>("entry", note.entryKey) : undefined;
       const prefix = source ? this.sources.archiveRoot(source) : "";
-      const root = !explicitRelative && (ref.wiki || this.format === "obsidian") ? normalPath([prefix, href.replace(/^\//, "")].filter(Boolean).join("/")) : undefined;
-      const rootFirst = this.format === "obsidian" && !explicitRelative && href.includes("/");
+      const root = !explicitRelative && (ref.wiki || vault) ? normalPath([prefix, href.replace(/^\//, "")].filter(Boolean).join("/")) : undefined;
+      const rootFirst = vault && !explicitRelative && href.includes("/");
       let entry = await this.index.get<SourceEntry>("entry", rootFirst ? root! : relative);
       if (!entry && root) entry = await this.index.get<SourceEntry>("entry", rootFirst ? relative : root);
       if (!entry && this.format === "siyuan" && href.startsWith("assets/")) {
@@ -375,13 +396,31 @@ export class NoteImportSession {
         return;
       }
       return { key: entry.key, entryKey: entry.key, filename: basename(entry.path), mimeType: mimeFromName(entry.path), byteSize: entry.size };
-    } catch { await addIssue(this.index, "outsideRoot", note.path, "error", ref.href); }
+    } catch {
+      // Tolaria vaults imported from desktop apps can retain broken absolute
+      // paths from the old machine. Preserve them as inert text with a warning
+      // instead of blocking the whole vault; traversal stays a hard error.
+      let rawHref = ref.href.trim();
+      if (!ref.wiki) {
+        try { rawHref = decodeURIComponent(rawHref.replace(/%(?![0-9a-f]{2})/ig, "%25")); } catch { /* Keep the raw value. */ }
+      }
+      if (this.format === "tolaria" && /^(?:file:|\/?[a-z]:|[\\/]{2})/i.test(rawHref)) {
+        await addIssue(this.index, "missingAttachment", note.path, "warning", ref.href);
+      } else {
+        await addIssue(this.index, "outsideRoot", note.path, "error", ref.href);
+      }
+    }
   }
   async readNote(key: string, signal?: AbortSignal): Promise<ImportDocument> {
     signal?.throwIfAborted();
     if (this.prepared?.note.key === key) return this.prepared;
     const note = await this.index.get<ImportNote>("note", key);
     if (!note) throw new Error("missingNote");
+    if (this.format === "flomo" || this.format === "docx") {
+      const contentMarkdown = await this.index.get<string>("raw", `${this.format}:${key}`);
+      if (contentMarkdown === undefined) throw new Error("missingNote");
+      return { note, contentMarkdown };
+    }
     if (note.attachmentMarkdown !== undefined) return { note, contentMarkdown: note.attachmentMarkdown };
     const entry = await this.index.get<SourceEntry>("entry", note.entryKey);
     if (!entry) throw new Error("missingNote");
@@ -406,15 +445,11 @@ export class NoteImportSession {
       this.prepared = { note: { ...note, resources: note.resources.map(res => ({ ...res, chunks: raw!.resources.find(item => item.key === res.key)?.chunks ?? 0 })) }, contentMarkdown: "", enml: raw.content };
       return this.prepared;
     }
-    if (this.format === "flomo") {
-      const contentMarkdown = await this.index.get<string>("raw", `flomo:${key}`);
-      if (contentMarkdown === undefined) throw new Error("missingNote");
-      return { note, contentMarkdown };
-    }
     let text = await this.sources.text(entry, signal);
     const localImagesOnly = this.format === "markdown";
+    const tolariaSheet = this.format === "tolaria" && /^---[ \t]*\r?\n[\s\S]*?^_display:[ \t]*["']?sheet["']?[ \t]*$/m.test(text);
     const mediaTag = localImagesOnly ? /<img(?=[\s/>])/i : /<(?:img|audio|video|source)\b/i;
-    if ((localImagesOnly || this.format === "notion" || this.format === "siyuan") && mediaTag.test(text)) {
+    if ((localImagesOnly || this.format === "notion" || this.format === "siyuan" || (this.format === "tolaria" && !tolariaSheet)) && mediaTag.test(text)) {
       const { normalizeExportMedia } = await import("./markdown-export-html");
       text = normalizeExportMedia(text, localImagesOnly ? "local-images" : "all");
     }

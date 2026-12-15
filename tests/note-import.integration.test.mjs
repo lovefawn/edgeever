@@ -64,6 +64,62 @@ const target = async () => {
 };
 
 describe("native third-party import through the real API", () => {
+  test("DOCX imports each document into the selected notebook with editable text, tables and persistent images", async () => {
+    const { client, db } = await target();
+    const { notebook } = await client.createNotebook({ name: "Word import" });
+    const [fixture] = await fixtureFiles("docx");
+    const files = [fixture, { ...fixture, path: "Copy.DOCX" }];
+    const index = new MemoryImportIndex();
+    const reader = new NoteImportSession("docx", files, index);
+    try {
+      expect(await reader.scan()).toMatchObject({ notes: 2, notebooks: 0, resources: 2, errors: 0, warnings: 0 });
+      const run = { reader, index, client, parentId: notebook.id };
+      await expect(executeNoteImport({ ...run, parentId: null })).rejects.toThrow("chooseMarkdownDestination");
+      await expect(executeNoteImport({ ...run, parentId: "missing" })).rejects.toThrow("missingParent");
+      const stop = new AbortController();
+      const cancelled = await executeNoteImport({ ...run, signal: stop.signal, onProgress(progress) {
+        if (progress.phase === "resources" && progress.unit !== "bytes") stop.abort();
+      } });
+      expect(cancelled).toMatchObject({ completed: 0, cancelled: true });
+      expect(await executeNoteImport(run)).toMatchObject({ completed: 2, resources: 2, failed: 0 });
+      expect(await index.count("chunk")).toBe(0);
+      expect(await executeNoteImport(run)).toMatchObject({ completed: 2, resources: 2, failed: 0 });
+      expect(db.query("SELECT count(*) AS n FROM memos WHERE notebook_id = ?").get(notebook.id).n).toBe(2);
+      const results = await index.page("result");
+      const urls = results.map(result => Object.values(result.urls)[0]);
+      expect(new Set(urls).size).toBe(2);
+      for (const [i, result] of results.entries()) {
+        const { memo } = await client.getMemo(result.memo.id);
+        expect(memo).toMatchObject({ title: i === 0 ? "温室记录" : "Copy", notebookId: notebook.id });
+        expect(memo.contentMarkdown).toContain("每日上午复核温度和湿度。");
+        expect(memo.contentMarkdown).not.toContain("docx:");
+        const blocks = memo.contentJson.content;
+        expect(blocks.filter(node => node.type === "heading").map(node => node.attrs.level)).toEqual([1, 2, 2]);
+        const table = blocks.find(node => node.type === "table");
+        expect(table.content.map(row => row.content.length)).toEqual([3, 3, 3]);
+        expect(table.content[1].content[0].content[0].content[0].text).toBe("东区 | 01");
+        expect(blocks.find(node => node.type === "image").attrs.src).toBe(urls[i]);
+        const blob = await client.getResourceBlob(urls[i]);
+        expect(new Bun.CryptoHasher("sha256").update(await blob.arrayBuffer()).digest("hex")).toBe("fcee4f1264b769a22e9bb78a37f5a6b8ea2cddbce78bf3b0e33ba9b9d3997d76");
+      }
+    } finally { await reader.close(); db.close(); }
+    expect(await index.count("entry")).toBe(0);
+  });
+
+  test("a corrupt DOCX blocks the whole batch before any writes", async () => {
+    const { client, db } = await target();
+    const { notebook } = await client.createNotebook({ name: "Preflight" });
+    const [fixture] = await fixtureFiles("docx");
+    const index = new MemoryImportIndex();
+    const reader = new NoteImportSession("docx", [fixture, { path: "broken.docx", file: fixture.file.slice(0, 200) }], index);
+    try {
+      expect(await reader.scan()).toMatchObject({ notes: 1, errors: 1 });
+      expect(await index.page("issue")).toMatchObject([{ code: "invalidDocx", path: "broken.docx" }]);
+      await expect(executeNoteImport({ reader, index, client, parentId: notebook.id })).rejects.toThrow("preflightErrors");
+      expect(db.query("SELECT count(*) AS n FROM memos WHERE notebook_id = ?").get(notebook.id).n).toBe(0);
+    } finally { await reader.close(); db.close(); }
+  });
+
   test("a lost spreadsheet create response resumes with the same shared records and completes the remaining sheets", async () => {
     const { client, db, intercept } = await target();
     db.exec("INSERT INTO ee_table_activation VALUES (1, 'sheet-import', 0, 0)");
@@ -232,6 +288,103 @@ describe("native third-party import through the real API", () => {
       try {
         expect(await session.scan()).toMatchObject({ notes: enabled ? 2 : 0, resources: enabled ? 2 : 0, errors: enabled ? 0 : 1 });
         if (!enabled) expect(await session.index.page("issue")).toMatchObject([{ code: "noNotes" }]);
+      } finally { await session.close(); }
+    }
+  });
+
+  for (const kind of [null, "zip"]) test(`Tolaria ${kind ?? "directory"}: vault titles, frontmatter, HTML media, root attachments and folders import together`, async () => {
+    const { client, db } = await target();
+    const entries = [
+      ["project-alpha.md", `---
+title: Ignored Frontmatter Title
+type: Project
+tags: [work, active]
+created: 2025-01-02T03:04:05Z
+modified: 2025-02-03T04:05:06Z
+related_to: "[[Weekly Review]]"
+---
+# **Launch Alpha** Project
+
+See [[weekly-review]] and ![Diagram](attachments/diagram.svg).
+
+<img src="attachments/photo one.png" alt="Photo">`],
+      ["weekly-review.md", "Plain review body."],
+      ["research/source-notes.md", `---
+title: "研究笔记"
+---
+See [report](../attachments/report.txt).`],
+      ["sheet.md", `---
+type: Project
+_display: sheet
+title: Quarter Metrics
+---
+Name,Value
+Alpha,=SUM(1,2)`],
+      ["attachments/diagram.svg", "<svg>diagram</svg>"],
+      ["attachments/photo one.png", "photo bytes"],
+      ["attachments/report.txt", "report bytes"],
+      ["attachments/hidden-note.md", "# Attachment Markdown\n\nNot a note."],
+      ["views/active-projects.yml", "name: Active\nfilters:\n  all:\n    - field: type\n      op: equals\n      value: Project"],
+      [".laputa/settings.json", "{}"],
+      [".git/config", "[core]"],
+    ];
+    const files = entries.map(([path, content]) => ({ path, file: new File([content], path.split("/").at(-1)) }));
+    const wrapped = kind ? files.map(file => ({ ...file, path: `Tolaria Vault/${file.path}` })) : files;
+    const session = new NoteImportSession("tolaria", kind ? await archive(wrapped, kind) : files, new MemoryImportIndex());
+    try {
+      expect(await session.scan()).toMatchObject({ notes: 4, notebooks: 2, resources: 3, errors: 0, warnings: 0 });
+      expect((await session.index.page("note")).some(note => note.path.endsWith("attachments/hidden-note.md"))).toBe(false);
+      expect(await executeNoteImport({ reader: session, index: session.index, client, convertEnml: convertImportEnml })).toMatchObject({ completed: 4, failed: 0, resources: 3 });
+      const results = await session.index.page("result");
+      const byPath = new Map(results.map(result => [result.path.replace(/^Tolaria Vault\//, ""), result]));
+      const resourceUrl = (item, suffix) => Object.entries(item.urls).find(([key]) => key.endsWith(suffix))?.[1];
+      const project = byPath.get("project-alpha.md");
+      const diagramUrl = resourceUrl(project, "attachments/diagram.svg");
+      const photoUrl = resourceUrl(project, "attachments/photo one.png");
+      const { memo } = await client.getMemo(project.memo.id);
+      expect(memo).toMatchObject({ title: "Launch Alpha Project", tags: ["work", "active"], createdAt: "2025-01-02T03:04:05.000Z", updatedAt: "2025-02-03T04:05:06.000Z" });
+      expect(memo.contentMarkdown).toContain('type: Project');
+      expect(memo.contentMarkdown).toContain('related_to: "[[Weekly Review]]"');
+      expect(memo.contentMarkdown).toContain("[[weekly-review]]");
+      expect(memo.contentMarkdown).toContain(`![Diagram](${diagramUrl})`);
+      expect(memo.contentMarkdown).toContain(`![Photo](${photoUrl})`);
+      expect(memo.contentMarkdown).not.toContain("<img");
+      expect(await (await client.getResourceBlob(diagramUrl)).text()).toBe("<svg>diagram</svg>");
+      expect(await (await client.getResourceBlob(photoUrl)).text()).toBe("photo bytes");
+      const review = byPath.get("weekly-review.md");
+      expect((await client.getMemo(review.memo.id)).memo.title).toBe("Weekly Review");
+      const source = byPath.get("research/source-notes.md");
+      const sourceMemo = (await client.getMemo(source.memo.id)).memo;
+      const reportUrl = resourceUrl(source, "attachments/report.txt");
+      expect(sourceMemo.title).toBe("研究笔记");
+      expect(sourceMemo.contentMarkdown).toContain(`[report](${reportUrl})`);
+      expect(await (await client.getResourceBlob(reportUrl)).text()).toBe("report bytes");
+      const sheet = byPath.get("sheet.md");
+      const sheetMemo = (await client.getMemo(sheet.memo.id)).memo;
+      expect(sheetMemo.title).toBe("Quarter Metrics");
+      expect(sheetMemo.contentMarkdown).toContain("Name,Value\nAlpha,=SUM(1,2)");
+      expect(sheetMemo.contentMarkdown).toContain("_display: sheet");
+      const { notebooks } = await client.listNotebooks();
+      const chain = [];
+      let folder = notebooks.find(item => item.id === sourceMemo.notebookId);
+      while (folder) { chain.unshift(folder.name); folder = notebooks.find(item => item.id === folder.parentId); }
+      expect(chain).toEqual(kind ? ["Tolaria Vault", "research"] : ["research"]);
+      const projectFolder = notebooks.find(item => item.id === memo.notebookId);
+      expect(projectFolder.name).toBe(kind ? "Tolaria Vault" : "Tolaria");
+      expect(db.query("SELECT count(*) AS n FROM memos WHERE title IN ('Attachment Markdown', 'active-projects')").get().n).toBe(0);
+    } finally { await session.close(); db.close(); }
+  });
+
+  test("Tolaria unreferenced attachments are optional and markdown under attachments stays an asset", async () => {
+    const files = [
+      { path: "note.md", file: new File(["# Note\n\nBody"], "note.md") },
+      { path: "attachments/extra.pdf", file: new File(["%PDF-extra"], "extra.pdf") },
+      { path: "attachments/extra.md", file: new File(["# Not a note"], "extra.md") },
+    ];
+    for (const enabled of [true, false]) {
+      const session = new NoteImportSession("tolaria", files, new MemoryImportIndex(), crypto.randomUUID(), { includeUnreferencedAttachments: enabled });
+      try {
+        expect(await session.scan()).toMatchObject({ notes: enabled ? 2 : 1, resources: enabled ? 1 : 0, errors: 0 });
       } finally { await session.close(); }
     }
   });
