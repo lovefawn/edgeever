@@ -35,12 +35,12 @@ const {
   shouldAttemptDesktopRecoveryPull,
   shouldPullDesktopChanges,
 } = await import("./desktop-sync.ts");
-const { syncApi, ApiRequestError } = await import("./api.ts");
+const { api, ApiRequestError } = await import("./api.ts");
 
 test("desktop notebook create announces its durable id after sidecar acknowledgment", async () => {
   const previousWindow = globalThis.window;
   const previousNavigator = globalThis.navigator;
-  const originalCreateNotebook = syncApi.createNotebook;
+  const originalCreateNotebook = api.createNotebook;
   const events = [];
   const calls = [];
   let outboxReads = 0;
@@ -64,7 +64,7 @@ test("desktop notebook create announces its durable id after sidecar acknowledgm
     },
   };
   globalThis.navigator = { onLine: true };
-  syncApi.createNotebook = async () => ({ notebook: { id: "nb_remote_1", name: "测试", parentId: null } });
+  api.createNotebook = async () => ({ notebook: { id: "nb_remote_1", name: "测试", parentId: null } });
   try {
     const result = await syncDesktopData();
     expect(result.failed).toBe(0);
@@ -75,7 +75,7 @@ test("desktop notebook create announces its durable id after sidecar acknowledgm
     });
     expect(calls.indexOf("sync.outbox.ack")).toBeLessThan(calls.indexOf("sync.status"));
   } finally {
-    syncApi.createNotebook = originalCreateNotebook;
+    api.createNotebook = originalCreateNotebook;
     globalThis.navigator = previousNavigator;
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
@@ -85,8 +85,8 @@ test("desktop notebook create announces its durable id after sidecar acknowledgm
 test("desktop creates notebooks before notes and rereads remapped queue versions", async () => {
   const previousWindow = globalThis.window;
   const previousNavigator = globalThis.navigator;
-  const originalCreateNotebook = syncApi.createNotebook;
-  const originalCreateMemo = syncApi.createMemo;
+  const originalCreateNotebook = api.createNotebook;
+  const originalCreateMemo = api.createMemo;
   const calls = [];
   const createdPayloads = [];
   const contentJson = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "body 2" }] }] };
@@ -117,11 +117,11 @@ test("desktop creates notebooks before notes and rereads remapped queue versions
     },
   };
   globalThis.navigator = { onLine: true };
-  syncApi.createNotebook = async () => {
+  api.createNotebook = async () => {
     calls.push("notebook");
     return { notebook: { id: "nb_cloud", name: "对对对", parentId: null } };
   };
-  syncApi.createMemo = async (payload) => {
+  api.createMemo = async (payload) => {
     expect(payload.notebookId).toBe("nb_cloud");
     createdPayloads.push(payload);
     calls.push(payload.contentMarkdown);
@@ -136,8 +136,8 @@ test("desktop creates notebooks before notes and rereads remapped queue versions
     expect(createdPayloads[1].contentJson).toBeUndefined();
     expect(queue).toEqual([]);
   } finally {
-    syncApi.createNotebook = originalCreateNotebook;
-    syncApi.createMemo = originalCreateMemo;
+    api.createNotebook = originalCreateNotebook;
+    api.createMemo = originalCreateMemo;
     globalThis.navigator = previousNavigator;
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
@@ -147,8 +147,8 @@ test("desktop creates notebooks before notes and rereads remapped queue versions
 test("desktop leaves dependent notes pending when their notebook upload fails", async () => {
   const previousWindow = globalThis.window;
   const previousNavigator = globalThis.navigator;
-  const originalCreateNotebook = syncApi.createNotebook;
-  const originalCreateMemo = syncApi.createMemo;
+  const originalCreateNotebook = api.createNotebook;
+  const originalCreateMemo = api.createMemo;
   const failures = [];
   let notebookEligible = true;
   const notebook = { id: 1, version: 1, attemptCount: 0, kind: "notebook.create", entityId: "nb_local_failed", payload: { name: "Pending" } };
@@ -168,16 +168,16 @@ test("desktop leaves dependent notes pending when their notebook upload fails", 
     },
   };
   globalThis.navigator = { onLine: true };
-  syncApi.createNotebook = async () => { throw new TypeError("Network unavailable"); };
-  syncApi.createMemo = async () => { throw new Error("Dependent notes must wait"); };
+  api.createNotebook = async () => { throw new TypeError("Network unavailable"); };
+  api.createMemo = async () => { throw new Error("Dependent notes must wait"); };
   try {
     const result = await syncDesktopData();
     expect(result.failed).toBe(1);
     expect(result.attempted).toBe(1);
     expect(failures).toEqual([notebook.id]);
   } finally {
-    syncApi.createNotebook = originalCreateNotebook;
-    syncApi.createMemo = originalCreateMemo;
+    api.createNotebook = originalCreateNotebook;
+    api.createMemo = originalCreateMemo;
     globalThis.navigator = previousNavigator;
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
@@ -186,7 +186,7 @@ test("desktop leaves dependent notes pending when their notebook upload fails", 
 
 test("desktop explicit discard clears a conflict whose cloud note is gone", async () => {
   const previousWindow = globalThis.window;
-  const originalGetMemo = syncApi.getMemo;
+  const originalGetMemo = api.getMemo;
   const calls = [];
   globalThis.window = {
     edgeeverDesktop: {
@@ -198,13 +198,13 @@ test("desktop explicit discard clears a conflict whose cloud note is gone", asyn
       },
     },
   };
-  syncApi.getMemo = async () => { throw new ApiRequestError("Not found", 404, "not_found"); };
+  api.getMemo = async () => { throw new ApiRequestError("Not found", 404, "not_found"); };
   try {
     expect(await discardDesktopConflicts()).toBe(1);
     expect(calls.map((call) => call.method)).toEqual(["sync.outbox.list", "sync.outbox.discard"]);
     expect(calls[1].params).toEqual({ id: 7, version: 2 });
   } finally {
-    syncApi.getMemo = originalGetMemo;
+    api.getMemo = originalGetMemo;
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
   }
@@ -566,8 +566,8 @@ const runWithDesktopSidecar = async (options, run) => {
   const previousNavigator = globalThis.navigator;
   const originalApi = {};
   for (const [key, value] of Object.entries(apiOverrides)) {
-    originalApi[key] = syncApi[key];
-    syncApi[key] = value;
+    originalApi[key] = api[key];
+    api[key] = value;
   }
   const state = { queue: initialQueue.map((item) => ({ attemptCount: 0, status: "pending", ...item })), calls: [], acks: [], failures: [], applied: [], events: [], removedStaged: [], aliasesRecorded: [] };
   const handle = async (method, params) => {
@@ -634,7 +634,7 @@ const runWithDesktopSidecar = async (options, run) => {
   try {
     await run(state);
   } finally {
-    Object.assign(syncApi, originalApi);
+    Object.assign(api, originalApi);
     globalThis.navigator = previousNavigator;
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
@@ -1087,35 +1087,6 @@ describe("desktop remote pulls", () => {
   });
 });
 
-describe("desktop sync request timeouts", () => {
-  test("treats timeout as a retryable network error", () => {
-    expect(classifyDesktopSyncFailure(
-      { kind: "memo.update" },
-      new DOMException("Sync request timed out", "TimeoutError"),
-    )).toEqual({ conflict: false, retryable: true, errorCode: "network_error" });
-  });
-
-  test("reports a timed-out pull as a network error", async () => {
-    const previousConsoleError = console.error;
-    console.error = () => {};
-    try {
-      await runWithDesktopSidecar({
-        status: settledStatus,
-        api: { syncChanges: async () => { throw new DOMException("Sync request timed out", "TimeoutError"); } },
-      }, async () => {
-        expect((await syncDesktopData()).failed).toBe(1);
-        expect((await getDesktopSyncIssues()).globalIssue).toMatchObject({
-          phase: "pull_remote_changes",
-          errorCode: "network_error",
-          message: "Sync request timed out",
-        });
-      });
-    } finally {
-      console.error = previousConsoleError;
-    }
-  });
-});
-
 describe("desktop sync failure recovery", () => {
   test("records a failed resource phase, still pulls remote changes and clears the issue after a clean sync", async () => {
     let pulls = 0;
@@ -1217,127 +1188,20 @@ describe("desktop staged resource upload", () => {
     });
   });
 
-  test("keeps the staged copy and blocks the queued item when the upload fails", async () => {
-    let templateUpdates = 0;
+  test("keeps the staged copy and counts a failure when the upload fails", async () => {
     await runWithDesktopSidecar({
       staged: [stagedImage],
       queue: [{ id: 1, version: 1, kind: "template.update", entityId: "tpl-1", payload: { templateId: "tpl-1", contentMarkdown: `![shot](${stagedUrl})` } }],
       status: () => ({ pending: 1, syncing: 0, conflict: 0, error: 0, cursor: 5, syncIdentity: "workspace-a" }),
       api: {
         uploadMemoResourceParts: async () => { throw new TypeError("offline"); },
-        updateTemplate: async () => { templateUpdates += 1; return { template: { id: "tpl-1" } }; },
+        updateTemplate: async () => ({ template: { id: "tpl-1" } }),
       },
     }, async (state) => {
       const result = await syncDesktopData();
-      expect(result).toMatchObject({ failed: 1, attempted: 2, synced: 0 });
-      expect(templateUpdates).toBe(0);
-      expect(state.queue).toHaveLength(1);
-      expect(state.queue[0]).toMatchObject({ id: 1, status: "pending" });
-      expect(state.acks).toEqual([]);
-      expect(state.failures).toEqual([]);
+      expect(result).toMatchObject({ failed: 1, attempted: 2 });
       expect(state.aliasesRecorded).toEqual([]);
       expect(state.removedStaged).toEqual([]);
-    });
-  });
-
-  test("blocks a memo update with a staged image until the upload succeeds, then rewrites and syncs it", async () => {
-    let uploadFails = true;
-    let editSessions = 0;
-    const updates = [];
-    const pendingUpdate = {
-      id: 1,
-      version: 1,
-      kind: "memo.update",
-      entityId: "memo-1",
-      payload: {
-        memoId: "memo-1",
-        expectedRevision: 2,
-        expectedContentHash: "cloud-2",
-        title: "",
-        tags: [],
-        contentMarkdown: `![shot](${stagedUrl})`,
-        contentJson: { type: "doc", content: [{ type: "image", attrs: { src: stagedUrl } }] },
-      },
-    };
-    await runWithDesktopSidecar({
-      staged: [stagedImage],
-      queue: [pendingUpdate],
-      localMemos: { "memo-1": { id: "memo-1", contentMarkdown: `![shot](${uploadedUrl})`, contentJson: { type: "doc", content: [] } } },
-      status: (state) => ({
-        pending: state.queue.length, syncing: 0, conflict: 0, error: 0, cursor: 5, syncIdentity: "workspace-a",
-      }),
-      api: {
-        uploadMemoResourceParts: async (memoId, source) => {
-          if (uploadFails) throw new TypeError("offline");
-          await (await source.readPart(0, 3)).arrayBuffer();
-          return { resource: { id: "res-1", url: uploadedUrl } };
-        },
-        createMemoEditSession: async () => {
-          editSessions += 1;
-          return { editSession: { id: "session", baseRevision: 2, baseContentHash: "cloud-2" } };
-        },
-        updateMemo: async (memoId, input) => {
-          updates.push([memoId, input]);
-          return { memo: { id: memoId, contentJson: input.contentJson, contentMarkdown: input.contentMarkdown } };
-        },
-        ...quietPull,
-      },
-    }, async (state) => {
-      const blocked = await syncDesktopData();
-      expect(blocked).toMatchObject({ failed: 1, attempted: 2, synced: 0 });
-      expect(editSessions).toBe(0);
-      expect(updates).toEqual([]);
-      expect(state.queue).toHaveLength(1);
-      expect(state.queue[0]).toMatchObject({ id: 1, status: "pending" });
-      expect(state.failures).toEqual([]);
-      expect(state.acks).toEqual([]);
-      expect(state.removedStaged).toEqual([]);
-
-      uploadFails = false;
-      const synced = await syncDesktopData();
-      expect(synced).toMatchObject({ failed: 0, synced: 2 });
-      expect(editSessions).toBe(1);
-      expect(updates).toHaveLength(1);
-      expect(updates[0][1].contentMarkdown).toBe(`![shot](${uploadedUrl})`);
-      expect(updates[0][1].contentJson.content[0].attrs.src).toBe(uploadedUrl);
-      expect(state.queue).toEqual([]);
-      expect(state.acks).toHaveLength(1);
-      expect(state.removedStaged).toEqual(["stage-1"]);
-    });
-  });
-
-  test("blocks a queued memo update whose staged attachment file is missing", async () => {
-    let editSessions = 0;
-    await runWithDesktopSidecar({
-      staged: [],
-      queue: [{
-        id: 1,
-        version: 1,
-        kind: "memo.update",
-        entityId: "memo-1",
-        payload: {
-          memoId: "memo-1",
-          expectedRevision: 2,
-          expectedContentHash: "cloud-2",
-          title: "",
-          tags: [],
-          contentMarkdown: `![shot](${stagedUrl})`,
-        },
-      }],
-      status: (state) => ({ pending: state.queue.length, syncing: 0, conflict: 0, error: 0, cursor: 5, syncIdentity: "workspace-a" }),
-      api: {
-        createMemoEditSession: async () => { editSessions += 1; throw new Error("must not sync a staged placeholder"); },
-        updateMemo: async () => { throw new Error("must not update remote content"); },
-        ...quietPull,
-      },
-    }, async (state) => {
-      const result = await syncDesktopData();
-      expect(result).toMatchObject({ attempted: 1, synced: 0, failed: 0 });
-      expect(editSessions).toBe(0);
-      expect(state.queue).toHaveLength(1);
-      expect(state.queue[0]).toMatchObject({ id: 1, status: "pending" });
-      expect(state.acks).toEqual([]);
-      expect(state.failures).toEqual([]);
     });
   });
 

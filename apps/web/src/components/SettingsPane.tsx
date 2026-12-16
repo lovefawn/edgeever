@@ -32,7 +32,6 @@ import { cn } from "@/lib/utils";
 import type { NoteImportController } from "@/lib/note-import/controller";
 import { AuthorXSettingsLink } from "./settings/AuthorXSettingsLink";
 import { FeedbackLink } from "./settings/FeedbackLink";
-import { GitHubStarSettingsLink } from "./settings/GitHubStarSettingsLink";
 import type { StartupNotebookSettingsProps } from "./settings/StartupNotebookSettingsItem";
 import { PreferenceCard } from "./settings/PreferenceCard";
 import { SponsorSettingsLink } from "./settings/SponsorSettingsLink";
@@ -60,7 +59,6 @@ const TwoFactorCard = lazy(() => import("./settings/TwoFactorCard").then((module
 const UserManagementCard = lazy(() => import("./settings/UserManagementCard").then((module) => ({ default: module.UserManagementCard })));
 const ObjectStorageCard = lazy(() => import("./settings/ObjectStorageCard").then((module) => ({ default: module.ObjectStorageCard })));
 const AiModelCard = lazy(() => import("./settings/AiModelCard").then((module) => ({ default: module.AiModelCard })));
-const JevModelCard = lazy(() => import("./settings/JevModelCard").then((module) => ({ default: module.JevModelCard })));
 const SpeechTranscriptionCard = lazy(() => import("./settings/SpeechTranscriptionCard").then((module) => ({ default: module.SpeechTranscriptionCard })));
 const DesktopAcpAgentCard = lazy(() => import("./settings/DesktopAcpAgentCard").then((module) => ({ default: module.DesktopAcpAgentCard })));
 
@@ -281,7 +279,6 @@ export const SettingsPane = ({
             />
             {key === "general" ? (
               <div className="hidden divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-card lg:block">
-                <GitHubStarSettingsLink />
                 <FeedbackLink />
                 <AuthorXSettingsLink />
                 <SponsorSettingsLink />
@@ -335,7 +332,6 @@ export const SettingsPane = ({
           <SettingsGroup>
             <DesktopAcpAgentCard />
             <AiModelCard />
-            <JevModelCard />
           </SettingsGroup>
         );
       case "speech":
@@ -525,7 +521,6 @@ export const SettingsPane = ({
                 })}
               </div>
               <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-card">
-                <GitHubStarSettingsLink />
                 <FeedbackLink />
                 <AuthorXSettingsLink />
                 <SponsorSettingsLink />

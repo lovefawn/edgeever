@@ -80,8 +80,6 @@ import {
   shouldStartHidden,
 } from "./login-item.mjs";
 import { createMenuBarPreferenceController } from "./menu-bar-preference.mjs";
-import { createAutoUpdatePreferenceController } from "./auto-update-preference.mjs";
-import { readRememberedLogin, writeRememberedLogin } from "./remembered-login.mjs";
 import {
   RENDERER_HIBERNATE_PREPARE_TIMEOUT_MS,
   createRendererHibernateController,
@@ -102,7 +100,6 @@ const { autoUpdater } = electronUpdater;
 const headingShortcutGuard = createHeadingShortcutGuard();
 const noteWindowHeadingShortcutGuards = new WeakMap();
 let menuBarPreferences = null;
-let autoUpdatePreferences = null;
 
 const linuxUpdateTestMode = process.platform === "linux"
   && process.env.GITHUB_ACTIONS === "true"
@@ -161,7 +158,6 @@ let updateState = "idle";
 let updateError = null;
 let updateProgress = null;
 let desktopUpdateController = null;
-let autoUpdateEnabled = false;
 let updateCheckTimer = null;
 let lastUpdateCheckAt = 0;
 let downloadedUpdateVersion = null;
@@ -231,7 +227,6 @@ const windowStatePath = () => join(app.getPath("userData"), "window-state.json")
 const globalShortcutPath = () => join(app.getPath("userData"), "global-shortcut.json");
 const instanceUrlPath = () => join(app.getPath("userData"), "instance-url");
 const sessionTokenPath = () => join(app.getPath("userData"), "session-token");
-const rememberedLoginPath = () => join(app.getPath("userData"), "remembered-login");
 const crashMarkerPath = () => join(app.getPath("userData"), "last-session-active");
 const installationMarkerPath = () => join(app.getPath("userData"), "installation-confirmed");
 let desktopSessionToken = "";
@@ -911,32 +906,6 @@ const checkForDesktopUpdate = (reason, { force = false, throwOnError = false } =
   return throwOnError ? result : result.catch(() => null);
 };
 
-const stopUpdateCheckTimer = () => {
-  if (updateCheckTimer) {
-    clearInterval(updateCheckTimer);
-    updateCheckTimer = null;
-  }
-};
-
-const startUpdateCheckTimer = () => {
-  if (updateCheckTimer) return;
-  updateCheckTimer = setInterval(() => {
-    if (!autoUpdateEnabled) return;
-    void checkForDesktopUpdate("interval", { force: true });
-  }, updateCheckIntervalMs);
-};
-
-const applyAutoUpdatePreference = (enabled, { checkNow = false } = {}) => {
-  autoUpdateEnabled = enabled === true;
-  if (!desktopUpdateController) return;
-  if (!autoUpdateEnabled) {
-    stopUpdateCheckTimer();
-    return;
-  }
-  startUpdateCheckTimer();
-  if (checkNow) void checkForDesktopUpdate("enabled", { force: true });
-};
-
 const configureAutoUpdater = () => {
   if (!app.isPackaged || process.env.EDGE_EVER_DISABLE_AUTO_UPDATE === "1") return;
   // Observe the exact session used by electron-updater, plus net.fetch metadata.
@@ -1010,10 +979,12 @@ const configureAutoUpdater = () => {
       });
     },
   });
-  if (autoUpdateEnabled) void checkForDesktopUpdate("startup", { force: true });
-  if (autoUpdateEnabled) startUpdateCheckTimer();
+  void checkForDesktopUpdate("startup", { force: true });
+  updateCheckTimer = setInterval(() => {
+    void checkForDesktopUpdate("interval", { force: true });
+  }, updateCheckIntervalMs);
   powerMonitor.on("resume", () => {
-    if (autoUpdateEnabled) void checkForDesktopUpdate("resume", { force: true });
+    void checkForDesktopUpdate("resume", { force: true });
     void scheduledTaskScheduler.runMissedOccurrences();
   });
 };
@@ -1426,26 +1397,6 @@ const startApplication = async () => {
       message: String(error?.message || error).slice(0, 500),
     });
   }
-  autoUpdatePreferences = createAutoUpdatePreferenceController({
-    preferencePath: join(app.getPath("userData"), "auto-update.json"),
-    readFile,
-    writeFile,
-    rename,
-    unlink,
-    supported: process.env.EDGE_EVER_DISABLE_AUTO_UPDATE !== "1",
-    onChange: (enabled) => {
-      applyAutoUpdatePreference(enabled);
-      void writeDiagnostic("auto-update.preference", { enabled });
-    },
-  });
-  try {
-    await autoUpdatePreferences.load();
-  } catch (error) {
-    autoUpdateEnabled = false;
-    void writeDiagnostic("auto-update.load-failed", {
-      message: String(error?.message || error).slice(0, 500),
-    });
-  }
   const loginItems = createLoginItemController({
     platform: process.platform,
     packaged: app.isPackaged,
@@ -1532,14 +1483,6 @@ const startApplication = async () => {
     if (event.sender !== mainWindow?.webContents) return null;
     return loginItems.update(patch);
   });
-  ipcMain.handle("desktop:auto-update", (event) => {
-    if (event.sender !== mainWindow?.webContents) return null;
-    return autoUpdatePreferences?.current() ?? null;
-  });
-  ipcMain.handle("desktop:set-auto-update", (event, patch) => {
-    if (event.sender !== mainWindow?.webContents) return null;
-    return autoUpdatePreferences?.update(patch) ?? null;
-  });
   ipcMain.handle("desktop:menu-bar", (event) => {
     if (event.sender !== mainWindow?.webContents) return null;
     return menuBarPreferences?.current() ?? null;
@@ -1625,54 +1568,6 @@ const startApplication = async () => {
     clipboard,
     getMainWindow: () => mainWindow,
     getRendererUrl: desktopRendererEntryUrl,
-  });
-  ipcMain.handle("desktop:get-remembered-login", async (event) => {
-    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return null;
-    const credential = await readRememberedLogin({
-      path: rememberedLoginPath(),
-      expectedInstanceUrl: configuredApiBaseUrl,
-      secureStorage: safeStorage,
-      readFile,
-    });
-    return credential ? { username: credential.username, password: credential.password } : null;
-  });
-  ipcMain.handle("desktop:set-remembered-login", async (event, input) => {
-    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || instanceChangePending) {
-      throw new Error("Remembered login update forbidden");
-    }
-    if (!input || typeof input !== "object" || Array.isArray(input)) return { stored: false };
-    const removeRememberedLogin = () => writeRememberedLogin({
-      path: rememberedLoginPath(),
-      credential: null,
-      secureStorage: safeStorage,
-      writeFile,
-      rename,
-      rm: async (target) => { await unlink(target).catch(() => {}); },
-    });
-    if (input.remember !== true) {
-      try {
-        await removeRememberedLogin();
-        return { stored: false };
-      } catch {
-        return { stored: false };
-      }
-    }
-    const instanceUrl = typeof input.instanceUrl === "string"
-      ? input.instanceUrl.trim().replace(/\/+$/, "")
-      : configuredApiBaseUrl;
-    if (!instanceUrl || instanceUrl !== configuredApiBaseUrl) return { stored: false };
-    try {
-      return await writeRememberedLogin({
-        path: rememberedLoginPath(),
-        credential: { instanceUrl, username: input.username, password: input.password },
-        secureStorage: safeStorage,
-        writeFile,
-        rename,
-        rm: async (target) => { await unlink(target).catch(() => {}); },
-      });
-    } catch {
-      return { stored: false };
-    }
   });
   ipcMain.handle("desktop:set-session-token", async (event, value) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || instanceChangePending) throw new Error("Session update forbidden");
@@ -1911,14 +1806,6 @@ const startApplication = async () => {
         await noteWindows.closeAll();
         await backupManager.setContext(null);
         await saveDesktopSessionToken("");
-        await writeRememberedLogin({
-          path: rememberedLoginPath(),
-          credential: null,
-          secureStorage: safeStorage,
-          writeFile,
-          rename,
-          rm: async (target) => { await unlink(target).catch(() => {}); },
-        }).catch(() => {});
       }
       // Note windows save into the current instance before it changes.
       await noteWindows.closeAll();
@@ -2083,7 +1970,7 @@ const startApplication = async () => {
   }
   app.on("activate", () => {
     if (!showWindow(mainWindow)) void createWindow();
-    if (autoUpdateEnabled) void checkForDesktopUpdate("activate");
+    void checkForDesktopUpdate("activate");
   });
 };
 

@@ -231,19 +231,10 @@ const clipImageFeedback = (images: { embedded: number; total: number }) =>
   images.embedded < images.total ? t("platformImagesPartial")
     : images.total > 0 ? t("platformSavedWithImages") : t("savedToEdgeEver");
 
-type ClipImageProgress = { embedded: number; total: number };
-type ClipImageUpdate = ClipImageProgress & { memoId?: string; message: string };
-
 const savedClip = (settings: ExtensionSettings, memoId: string | undefined, notebookId: string, tags = ["web-clip"]): SavedClip | undefined =>
   memoId ? { memoId, notebookId, tags, instanceUrl: settings.instanceUrl } : undefined;
 
-const createMemo = async (
-  settings: ExtensionSettings,
-  page: CapturedPage,
-  tabId: number | null,
-  expectedUrl?: string,
-  onImagesDone?: (images: ClipImageProgress, message: string, clip: SavedClip | undefined) => void | Promise<void>,
-) => {
+const createMemo = async (settings: ExtensionSettings, page: CapturedPage, tabId: number | null, expectedUrl?: string) => {
   const contentMarkdown = toMarkdown(page);
   const tags = page.platform ? ["web-clip", page.platform] : ["web-clip"];
   const notebookId = await notebookForClip(settings);
@@ -259,14 +250,8 @@ const createMemo = async (
       tags,
     }),
   });
-  const clip = savedClip(settings, created.memo?.id, notebookId, tags);
-  const hasImages = pageImageRefs(contentMarkdown, page.url, Number.POSITIVE_INFINITY).length > 0;
-  archiveClipImages(settings, created.memo, contentMarkdown, page.url, tabId, null, async (images) => {
-    const message = clipImageFeedback(images);
-    if (clip) await notifyClipImagesUpdated({ memoId: clip.memoId, message, ...images });
-    if (images.total > 0) await onImagesDone?.(images, message, clip);
-  });
-  return { clip, message: hasImages ? t("savedImagesInBackground") : t("savedToEdgeEver") };
+  const images = await embedClipImages(settings, created.memo, contentMarkdown, page.url, tabId, null);
+  return { ...images, clip: savedClip(settings, created.memo?.id, notebookId, tags) };
 };
 
 const createGithubRepoMemo = async (settings: ExtensionSettings, facts: GithubRepoFacts) => {
@@ -539,59 +524,6 @@ const embedClipImages = async (
     // duplicate save. Its images keep their remote addresses.
     return unchanged;
   }
-};
-
-let activeClipArchives = 0;
-let clipArchiveTimer: ReturnType<typeof setInterval> | undefined;
-const beginClipArchive = () => {
-  activeClipArchives += 1;
-  if (clipArchiveTimer) return;
-  clipArchiveTimer = setInterval(() => {
-    // Continue image archival after the popup has already received its response.
-    try { void chrome.runtime.getPlatformInfo?.()?.catch?.(() => undefined); } catch { /* Restricted test contexts. */ }
-  }, 20_000);
-};
-const endClipArchive = () => {
-  activeClipArchives = Math.max(0, activeClipArchives - 1);
-  if (activeClipArchives > 0 || !clipArchiveTimer) return;
-  clearInterval(clipArchiveTimer);
-  clipArchiveTimer = undefined;
-};
-
-const notifyClipImagesUpdated = async (update: ClipImageUpdate) => {
-  try {
-    await chrome.runtime.sendMessage({ type: "clipImagesUpdated", ...update });
-  } catch {
-    // The popup has already closed.
-  }
-};
-
-const archiveClipImages = (
-  settings: ExtensionSettings,
-  memo: CreatedClipMemo | undefined,
-  markdown: string,
-  pageUrl: string,
-  tabId: number | null,
-  frameId: number | null,
-  onDone?: (images: ClipImageProgress) => void | Promise<void>,
-) => {
-  beginClipArchive();
-  void (async () => {
-    let images: ClipImageProgress = {
-      embedded: 0,
-      total: pageImageRefs(markdown, pageUrl, Number.POSITIVE_INFINITY).length,
-    };
-    try {
-      images = await embedClipImages(settings, memo, markdown, pageUrl, tabId, frameId);
-    } catch {
-      // Keep the saved note with its remote image addresses.
-    }
-    try {
-      await onDone?.(images);
-    } catch {
-      // Feedback or notification failure must not leave the keepalive running.
-    }
-  })().finally(endClipArchive);
 };
 
 const hasImagePermission = async (urls: string[]) => {
@@ -1435,14 +1367,7 @@ const readPlatformFromPage = async (tabId: number, target: PlatformTarget, selec
   });
 };
 
-const performPlatformSave = async (
-  tabId: number,
-  pageUrl: string,
-  selectionFirst: boolean,
-  selectedUrl = pageUrl,
-  selectionText?: string,
-  onImagesDone?: (images: ClipImageProgress, message: string, clip: SavedClip | undefined) => void | Promise<void>,
-) => {
+const performPlatformSave = async (tabId: number, pageUrl: string, selectionFirst: boolean, selectedUrl = pageUrl, selectionText?: string) => {
   const target = platformTarget(selectedUrl);
   if (!target) throw new Error(t("platformNotDetail"));
   const settings = await ensureClipperReady();
@@ -1480,19 +1405,9 @@ const performPlatformSave = async (
     method: "POST",
     body: JSON.stringify({ notebookId, title: clipMemoTitle(clip?.title || selection!.title, "", 120), contentMarkdown, tags: clip?.tags || ["web-clip"] }),
   });
-  const saved = savedClip(settings, created.memo?.id, notebookId, clip?.tags);
-  const finalMessage = (images: ClipImageProgress) => {
-    const message = clipImageFeedback(images);
-    return clip?.completeness === "no-shownotes" ? `${message} ${t("platformNoShowNotes")}` : message;
-  };
-  const hasImages = pageImageRefs(contentMarkdown, target.url, Number.POSITIVE_INFINITY).length > 0;
-  archiveClipImages(settings, created.memo, contentMarkdown, target.url, tabId, 0, async (images) => {
-    const message = finalMessage(images);
-    if (saved) await notifyClipImagesUpdated({ memoId: saved.memoId, message, ...images });
-    if (images.total > 0) await onImagesDone?.(images, message, saved);
-  });
-  const initial = hasImages ? t("savedImagesInBackground") : t("savedToEdgeEver");
-  return { ok: true, clip: saved, message: clip?.completeness === "no-shownotes" ? `${initial} ${t("platformNoShowNotes")}` : initial };
+  const images = await embedClipImages(settings, created.memo, contentMarkdown, target.url, tabId, 0);
+  const message = clipImageFeedback(images);
+  return { ok: true, clip: savedClip(settings, created.memo?.id, notebookId, clip?.tags), message: clip?.completeness === "no-shownotes" ? `${message} ${t("platformNoShowNotes")}` : message };
 };
 
 const savePlatformFromMenu = async (info: { pageUrl?: string; frameId?: number }, tab?: { id?: number; url?: string }) => {
@@ -1517,17 +1432,8 @@ const savePlatformFromMenu = async (info: { pageUrl?: string; frameId?: number }
       }
     }
     await showFeedback(tabId, 0, t("savingPlatformClip"), "normal");
-    let showImmediate!: () => void;
-    const immediateReady = new Promise<void>((resolve) => { showImmediate = resolve; });
-    try {
-      const result = await enqueueClip(() => performPlatformSave(tabId, pageUrl, false, selectedUrl, undefined, async (_images, message, clip) => {
-        await immediateReady;
-        await showFeedback(tabId, 0, message, "success", clip);
-      }));
-      await showFeedback(tabId, 0, result.message, "success", result.clip);
-    } finally {
-      showImmediate();
-    }
+    const result = await enqueueClip(() => performPlatformSave(tabId, pageUrl, false, selectedUrl));
+    await showFeedback(tabId, 0, result.message, "success", result.clip);
   } catch (error) {
     await reportClipFailure(tabId, 0, error, describePlatformError);
   }
@@ -1646,14 +1552,8 @@ const saveSelectionFromMenu = async (
         tags: ["web-clip"],
       }),
     });
-    const saved = savedClip(settings, created.memo?.id, notebookId);
-    const hasImages = pageImageRefs(contentMarkdown, sourceUrl, Number.POSITIVE_INFINITY).length > 0;
-    await showFeedback(tabId, frameId, hasImages ? t("savedImagesInBackground") : t("selectionSaved"), "success", saved);
-    archiveClipImages(settings, created.memo, contentMarkdown, sourceUrl, tabId, frameId, async (images) => {
-      const message = images.total ? clipImageFeedback(images) : t("selectionSaved");
-      if (saved) await notifyClipImagesUpdated({ memoId: saved.memoId, message, ...images });
-      if (images.total > 0) await showFeedback(tabId, frameId, message, "success", saved);
-    });
+    const images=await embedClipImages(settings, created.memo, contentMarkdown, sourceUrl, tabId, frameId);
+    await showFeedback(tabId, frameId, images.total ? clipImageFeedback(images) : t("selectionSaved"), "success", savedClip(settings, created.memo?.id, notebookId));
   } catch (error) {
     await reportClipFailure(tabId, frameId, error, describeSelectionError);
   }
@@ -1983,18 +1883,10 @@ chrome.runtime.onMessage.addListener((message: { type?: string; clip?: SavedClip
           || !isCapturedPage(page) || page.kind !== "region" || !page.markdown.trim()
           || page.url !== _sender.url || !/^https?:\/\//i.test(page.url)) throw new Error(t("regionEmpty"));
         const settings = await ensureClipperReady();
-        let showImmediate!: () => void;
-        const immediateReady = new Promise<void>((resolve) => { showImmediate = resolve; });
-        try {
-          const saved = await enqueueClip(() => createMemo(settings, page, tabId, page.url, async (_images, message, clip) => {
-            await immediateReady;
-            await showFeedback(tabId, 0, message, "success", clip);
-          }));
-          await showFeedback(tabId, 0, saved.message, "success", saved.clip);
-          sendResponse({ ok: true, message: saved.message, clip: saved.clip });
-        } finally {
-          showImmediate();
-        }
+        const images = await enqueueClip(() => createMemo(settings, page, tabId, page.url));
+        const feedback = clipImageFeedback(images);
+        await showFeedback(tabId, 0, feedback, "success", images.clip);
+        sendResponse({ ok: true, message: feedback });
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
         sendResponse({ ok: false, message: message === t("regionEmpty") || message === t("platformPageChanged") ? message : describeSelectionError(error) });
@@ -2225,8 +2117,8 @@ chrome.runtime.onMessage.addListener((message: { type?: string; clip?: SavedClip
               const page = await readCapturedPage(tabId, null, "selection", selectionText);
               if (page.url !== pageUrl) throw new Error(t("platformPageChanged"));
               if (page.kind !== "selection" || !page.markdown.trim()) {sendResponse({ok:false,message:emptyMessage});return;}
-              const saved = await createMemo(settings, page, tabId, pageUrl);
-              sendResponse({ ok: true, message: saved.message, clip: saved.clip });
+              const images=await createMemo(settings, page, tabId, pageUrl);
+              sendResponse({ ok: true, message: clipImageFeedback(images), clip: images.clip });
             } catch (error) {
               sendResponse({ok:false,message:describePlatformError(error)});
             }
@@ -2270,8 +2162,8 @@ chrome.runtime.onMessage.addListener((message: { type?: string; clip?: SavedClip
 
           const page = await readCapturedPage(tabId, null, "page", selectionText, pageUrl);
           if (page.url !== pageUrl) throw new Error(t("platformPageChanged"));
-          const saved = await createMemo(settings, page, tabId, pageUrl);
-          sendResponse({ ok: true, message: saved.message, clip: saved.clip });
+          const images = await createMemo(settings, page, tabId, pageUrl);
+          sendResponse({ ok: true, message: clipImageFeedback(images), clip: images.clip });
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : "";

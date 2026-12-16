@@ -16,7 +16,7 @@ import {
   type SyncChangesResponse,
   type TiptapDoc,
 } from "@edgeever/shared";
-import { syncApi, ApiRequestError } from "@/lib/api";
+import { api, ApiRequestError } from "@/lib/api";
 import { isDesktopResourceRuntime, mapMarkdownResourceUrls, mapTiptapResourceUrls, toApiResourceUrl } from "@/lib/desktop-resources";
 import { readEmergencyDraft } from "@/lib/emergency-draft";
 import { notebookDeleteIdsFromPayload } from "@/lib/notebook-delete";
@@ -82,13 +82,6 @@ const valueReferencesStagedResource = (value: unknown, placeholder: string): boo
   if (value && typeof value === "object") {
     return Object.values(value).some((item) => valueReferencesStagedResource(item, placeholder));
   }
-  return false;
-};
-
-export const containsStagedResourceUrl = (value: unknown): boolean => {
-  if (typeof value === "string") return value.includes("edgeever-staged://");
-  if (Array.isArray(value)) return value.some(containsStagedResourceUrl);
-  if (value && typeof value === "object") return Object.values(value).some(containsStagedResourceUrl);
   return false;
 };
 
@@ -210,7 +203,7 @@ const syncStagedResources = async (memoIdMappings: Map<string, string>) => {
     });
     try {
       const memoId = memoIdMappings.get(item.memoId) ?? item.memoId;
-      const uploaded = await syncApi.uploadMemoResourceParts(memoId, {
+      const uploaded = await api.uploadMemoResourceParts(memoId, {
         filename: item.name,
         mimeType: item.type,
         byteSize: item.size,
@@ -350,14 +343,14 @@ const patchCreatedMemoResources = async (rewrites: StagedResourceRewrite[]) => {
     // conflict, so only patch creates that have no later local edit.
     if (pendingUpdates.has(memoId)) continue;
 
-    const remote = await syncApi.getMemo(memoId, { includeDeleted: true });
+    const remote = await api.getMemo(memoId, { includeDeleted: true });
     const memoRewrites = rewrites.filter((rewrite) => rewrite.memoId === memoId);
     const contentJson = rewriteStagedResource(remote.memo.contentJson, memoRewrites) as TiptapDoc;
     const contentMarkdown = rewriteStagedResource(remote.memo.contentMarkdown, memoRewrites);
     if (JSON.stringify(contentJson) === JSON.stringify(remote.memo.contentJson) && contentMarkdown === remote.memo.contentMarkdown) continue;
 
-    const editSession = (await syncApi.createMemoEditSession(memoId)).editSession;
-    const updated = await syncApi.updateMemo(memoId, {
+    const editSession = (await api.createMemoEditSession(memoId)).editSession;
+    const updated = await api.updateMemo(memoId, {
       expectedRevision: editSession.baseRevision,
       expectedContentHash: editSession.baseContentHash,
       editSessionId: editSession.id,
@@ -378,21 +371,10 @@ const request = async <M extends keyof DesktopRpcResponses>(method: M, params: D
   return bridge.sidecarRequest<DesktopRpcResponses[M]>(method, params);
 };
 
-const isSyncNetworkFailure = (error: unknown) =>
-  error instanceof TypeError
-  || (error instanceof DOMException && error.name === "TimeoutError");
-
-const describeSyncError = (error: unknown) =>
-  error instanceof Error
-    ? error.message || error.name
-    : typeof DOMException !== "undefined" && error instanceof DOMException
-      ? error.message || error.name
-      : String(error);
-
 const toDesktopGlobalSyncIssue = (phase: DesktopSyncPhase, error: unknown): DesktopGlobalSyncIssue => ({
   phase,
-  message: describeSyncError(error),
-  errorCode: error instanceof ApiRequestError ? error.code ?? `http_${error.status}` : isSyncNetworkFailure(error) ? "network_error" : null,
+  message: error instanceof Error ? error.message : String(error),
+  errorCode: error instanceof ApiRequestError ? error.code ?? `http_${error.status}` : error instanceof TypeError ? "network_error" : null,
   occurredAt: new Date().toISOString(),
 });
 
@@ -485,7 +467,7 @@ type DesktopTableAttempt = {
 
 const syncMemoDeleteChunk = async (memoIds: string[], permanent: boolean) => {
   try {
-    await syncApi.deleteMemos({ memoIds, permanent });
+    await api.deleteMemos({ memoIds, permanent });
   } catch (error) {
     if (!(error instanceof ApiRequestError) || error.status !== 400 || error.code !== "missing_memos") throw error;
 
@@ -497,7 +479,7 @@ const syncMemoDeleteChunk = async (memoIds: string[], permanent: boolean) => {
       const ids = memoIds.slice(offset, offset + lookupConcurrency);
       const eligibleIds = await Promise.all(ids.map(async (memoId) => {
         try {
-          const { memo } = await syncApi.getMemo(memoId, { includeDeleted: permanent });
+          const { memo } = await api.getMemo(memoId, { includeDeleted: permanent });
           if (permanent && !memo.isDeleted) throw error;
           return memoId;
         } catch (lookupError) {
@@ -507,31 +489,19 @@ const syncMemoDeleteChunk = async (memoIds: string[], permanent: boolean) => {
       }));
       remaining.push(...eligibleIds.filter((memoId): memoId is string => memoId !== null));
     }
-    if (remaining.length > 0) await syncApi.deleteMemos({ memoIds: remaining, permanent });
+    if (remaining.length > 0) await api.deleteMemos({ memoIds: remaining, permanent });
   }
 };
 
-const deferredStagedSync = Symbol("deferred-staged-sync");
-
-const syncOutboxItem = async (
-  item: DesktopOutboxItem,
-  stagedRewrites: StagedResourceRewrite[],
-  allowStagedPlaceholders = false,
-) => {
+const syncOutboxItem = async (item: DesktopOutboxItem, stagedRewrites: StagedResourceRewrite[]) => {
   const rewrittenPayload = stagedRewrites.length > 0
     ? rewriteStagedResource(item.payload, stagedRewrites.filter((rewrite) => rewrite.memoId === String(item.payload.memoId ?? item.entityId))) as Record<string, unknown>
     : item.payload;
-  if (!allowStagedPlaceholders && containsStagedResourceUrl(rewrittenPayload)) {
-    // Keep the queued change local until its staged attachment finishes
-    // uploading; sending the edgeever-staged:// placeholder to the server
-    // would leave a permanent broken attachment in the cloud copy.
-    return deferredStagedSync;
-  }
   const payload = item.kind === "memo.create" || item.kind === "memo.update"
     ? normalizeDesktopMemoPayload(rewrittenPayload)
     : rewrittenPayload;
   if (item.kind === "memo.create") {
-    const data = await syncApi.createMemo({
+    const data = await api.createMemo({
       notebookId: String(payload.notebookId),
       title: String(payload.title ?? ""),
       contentJson: payload.contentJson as TiptapDoc | undefined,
@@ -546,7 +516,7 @@ const syncOutboxItem = async (
 
   if (item.kind === "memo.update") {
     const memoId = String(payload.memoId ?? item.entityId);
-    const editSessionResponse = await syncApi.createMemoEditSession(memoId);
+    const editSessionResponse = await api.createMemoEditSession(memoId);
     const editSession = editSessionResponse.editSession;
     const queuedBase = {
       expectedRevision: Number(payload.expectedRevision),
@@ -572,7 +542,7 @@ const syncOutboxItem = async (
           if (!result.remembered) return undefined;
         }
         try {
-          const { receipt } = await syncApi.updateTableRecords(memoId, mutation);
+          const { receipt } = await api.updateTableRecords(memoId, mutation);
           const acknowledged = acknowledgeTableDraft(memo, draft, receipt);
           await acknowledge(attempt ? { ...item, version: attempt.version } : item, acknowledged);
           return acknowledged;
@@ -583,7 +553,7 @@ const syncOutboxItem = async (
     }
     let syncBase = expectedBase;
     if (!isMemoSyncBaseCurrent(currentBase, expectedBase)) {
-      const remote = await syncApi.getMemo(memoId, { includeDeleted: true });
+      const remote = await api.getMemo(memoId, { includeDeleted: true });
       let localRevisions: DesktopLocalRevisionWitness[] = [];
       try {
         localRevisions = (await request("memo.revisions", { memoId, limit: 200 })).revisions;
@@ -616,7 +586,7 @@ const syncOutboxItem = async (
         expectedContentHash: currentBase.contentHash,
       };
     }
-    const data = await syncApi.updateMemo(memoId, {
+    const data = await api.updateMemo(memoId, {
       expectedRevision: syncBase.expectedRevision,
       expectedContentHash: syncBase.expectedContentHash,
       editSessionId: editSession.id,
@@ -630,7 +600,7 @@ const syncOutboxItem = async (
   }
 
   if (item.kind === "memo.delete") {
-    await syncApi.deleteMemo(String(payload.memoId ?? item.entityId), { permanent: Boolean(payload.permanent) });
+    await api.deleteMemo(String(payload.memoId ?? item.entityId), { permanent: Boolean(payload.permanent) });
     await acknowledge(item);
     return null;
   }
@@ -653,20 +623,20 @@ const syncOutboxItem = async (
   }
 
   if (item.kind === "memo.emptyTrash") {
-    await syncApi.emptyTrash();
+    await api.emptyTrash();
     await acknowledge(item);
     return null;
   }
 
   if (item.kind === "memo.pinBatch") {
     const memoIds = Array.isArray(payload.memoIds) ? payload.memoIds.filter((memoId): memoId is string => typeof memoId === "string") : [];
-    await Promise.all(memoIds.map((memoId) => syncApi.updateMemo(memoId, { isPinned: Boolean(payload.isPinned) })));
+    await Promise.all(memoIds.map((memoId) => api.updateMemo(memoId, { isPinned: Boolean(payload.isPinned) })));
     await acknowledge(item);
     return null;
   }
 
   if (item.kind === "memo.merge") {
-    const data = await syncApi.mergeMemos({
+    const data = await api.mergeMemos({
       memoIds: Array.isArray(payload.memoIds) ? payload.memoIds.filter((memoId): memoId is string => typeof memoId === "string") : [],
       notebookId: typeof payload.notebookId === "string" ? payload.notebookId : undefined,
       title: typeof payload.title === "string" ? payload.title : undefined,
@@ -676,39 +646,39 @@ const syncOutboxItem = async (
   }
 
   if (item.kind === "notebook.create") {
-    const data = await syncApi.createNotebook({ name: String(payload.name ?? ""), parentId: typeof payload.parentId === "string" ? payload.parentId : null });
+    const data = await api.createNotebook({ name: String(payload.name ?? ""), parentId: typeof payload.parentId === "string" ? payload.parentId : null });
     await acknowledge(item, undefined, data.notebook);
     return data.notebook;
   }
 
   if (item.kind === "notebook.update") {
-    const data = await syncApi.updateNotebook(String(payload.notebookId ?? item.entityId), notebookUpdateFromPayload(payload));
+    const data = await api.updateNotebook(String(payload.notebookId ?? item.entityId), notebookUpdateFromPayload(payload));
     await acknowledge(item, undefined, data.notebook);
     return null;
   }
 
   if (item.kind === "notebook.delete") {
     for (const notebookId of notebookDeleteIdsFromPayload(payload, String(payload.notebookId ?? item.entityId))) {
-      await syncApi.deleteNotebook(notebookId);
+      await api.deleteNotebook(notebookId);
     }
     await acknowledge(item);
     return null;
   }
 
   if (item.kind === "notebook.trash") {
-    await syncApi.trashNotebook(String(payload.notebookId ?? item.entityId));
+    await api.trashNotebook(String(payload.notebookId ?? item.entityId));
     await acknowledge(item);
     return null;
   }
 
   if (item.kind === "notebook.restore") {
-    const data = await syncApi.restoreNotebook(String(payload.notebookId ?? item.entityId));
+    const data = await api.restoreNotebook(String(payload.notebookId ?? item.entityId));
     await acknowledge(item, undefined, data.notebook);
     return null;
   }
 
   if (item.kind === "template.create") {
-    const data = await syncApi.createTemplate({
+    const data = await api.createTemplate({
       name: String(payload.name ?? ""),
       description: typeof payload.description === "string" ? payload.description : null,
       title: typeof payload.title === "string" ? payload.title : null,
@@ -720,7 +690,7 @@ const syncOutboxItem = async (
   }
 
   if (item.kind === "template.update") {
-    const data = await syncApi.updateTemplate(String(payload.templateId ?? item.entityId), {
+    const data = await api.updateTemplate(String(payload.templateId ?? item.entityId), {
       name: typeof payload.name === "string" ? payload.name : undefined,
       description: typeof payload.description === "string" ? payload.description : null,
       title: typeof payload.title === "string" ? payload.title : null,
@@ -732,25 +702,25 @@ const syncOutboxItem = async (
   }
 
   if (item.kind === "template.delete") {
-    await syncApi.deleteTemplate(String(payload.templateId ?? item.entityId));
+    await api.deleteTemplate(String(payload.templateId ?? item.entityId));
     await acknowledge(item);
     return null;
   }
 
   if (item.kind === "tag.rename") {
-    await syncApi.renameTag(String(payload.tag ?? item.entityId), String(payload.name ?? ""));
+    await api.renameTag(String(payload.tag ?? item.entityId), String(payload.name ?? ""));
     await acknowledge(item);
     return null;
   }
 
   if (item.kind === "tag.delete") {
-    await syncApi.deleteTag(String(payload.tag ?? item.entityId));
+    await api.deleteTag(String(payload.tag ?? item.entityId));
     await acknowledge(item);
     return null;
   }
 
   if (item.kind === "memo.move") {
-    await syncApi.moveMemos({
+    await api.moveMemos({
       memoIds: Array.isArray(payload.memoIds) ? payload.memoIds.filter((memoId): memoId is string => typeof memoId === "string") : [],
       notebookId: String(payload.notebookId ?? ""),
     });
@@ -759,7 +729,7 @@ const syncOutboxItem = async (
   }
 
   if (item.kind === "memo.restore") {
-    await syncApi.restoreMemo(String(payload.memoId ?? item.entityId));
+    await api.restoreMemo(String(payload.memoId ?? item.entityId));
     await acknowledge(item);
     return null;
   }
@@ -767,15 +737,10 @@ const syncOutboxItem = async (
   throw new Error(`Unsupported desktop sync operation: ${item.kind}`);
 };
 
-const syncOutbox = async (
-  stagedRewrites: StagedResourceRewrite[],
-  onlyKinds?: Set<string>,
-  options: { allowStagedPlaceholders?: boolean } = {},
-) => {
+const syncOutbox = async (stagedRewrites: StagedResourceRewrite[], onlyKinds?: Set<string>) => {
   let synced = 0;
   let failed = 0;
   let conflicted = 0;
-  let skipped = 0;
   const response = await request("sync.outbox.list", { limit: 100 });
   const memoIdMappings = new Map<string, string>();
   const syncedMemos = new Map<string, DesktopRpcResponses["memo.get"]["memo"]>();
@@ -797,11 +762,7 @@ const syncOutbox = async (
       : item.kind === "memo.create" ? [] : [item.entityId, item.payload.memoId];
     if (memoDependencies.some((id) => typeof id === "string" && id.startsWith("memo_local_"))) continue;
     try {
-      const result = await syncOutboxItem(item, stagedRewrites, options.allowStagedPlaceholders === true);
-      if (result === deferredStagedSync) {
-        skipped += 1;
-        continue;
-      }
+      const result = await syncOutboxItem(item, stagedRewrites);
       if (result === undefined) continue;
       if ((item.kind === "memo.create" || item.kind === "memo.merge") && result && typeof result === "object" && "id" in result && typeof result.id === "string") {
         memoIdMappings.set(item.entityId, result.id);
@@ -837,7 +798,7 @@ const syncOutbox = async (
       else failed += 1;
     }
   }
-  return { attempted: synced + failed + conflicted + skipped, synced, failed, conflicted, skipped, memoIdMappings, syncedMemos };
+  return { attempted: synced + failed + conflicted, synced, failed, conflicted, memoIdMappings, syncedMemos };
 };
 
 const applyBootstrap = async (page: SyncBootstrapResponse) => {
@@ -869,8 +830,8 @@ export const classifyDesktopSyncFailure = (item: Pick<DesktopOutboxItem, "kind">
   }
   return {
     conflict: false,
-    retryable: isSyncNetworkFailure(error),
-    errorCode: isSyncNetworkFailure(error) ? "network_error" : "unexpected_sync_error",
+    retryable: error instanceof TypeError,
+    errorCode: error instanceof TypeError ? "network_error" : "unexpected_sync_error",
   };
 };
 
@@ -941,7 +902,7 @@ const bootstrapDesktopMirror = async (reset: boolean) => {
   let snapshotCursor = 0;
   let syncIdentity = "";
   do {
-    const page = await syncApi.syncBootstrap({ afterId, limit: 200 });
+    const page = await api.syncBootstrap({ afterId, limit: 200 });
     if (firstPage) {
       snapshotCursor = page.snapshotCursor;
       syncIdentity = page.syncIdentity ?? "";
@@ -961,7 +922,7 @@ const pullRemoteChanges = async () => {
   }
 
   let cursor = status.cursor;
-  let response: SyncChangesResponse = await syncApi.syncChanges({ cursor, limit: 200, tableRecords: true });
+  let response: SyncChangesResponse = await api.syncChanges({ cursor, limit: 200, tableRecords: true });
   if (hasDesktopSyncStateReset({ cursor: status.cursor, syncIdentity: status.syncIdentity }, response)) {
     await bootstrapDesktopMirror(true);
     return;
@@ -973,7 +934,7 @@ const pullRemoteChanges = async () => {
     await request("sync.apply", { changes: orderDesktopSyncChanges(changes) });
     cursor = response.cursor;
     if (!response.hasMore) break;
-    response = await syncApi.syncChanges({ cursor, limit: 200, tableRecords: true });
+    response = await api.syncChanges({ cursor, limit: 200, tableRecords: true });
     if (hasDesktopSyncStateReset({ cursor, syncIdentity: status.syncIdentity }, response)) {
       await bootstrapDesktopMirror(true);
       return;
@@ -1040,11 +1001,7 @@ export const syncDesktopData = () => {
     }
     let phase: DesktopSyncPhase = "sync_creates";
     try {
-      const creates = await syncOutbox(
-        [],
-        new Set(["notebook.create", "memo.create"]),
-        { allowStagedPlaceholders: true },
-      );
+      const creates = await syncOutbox([], new Set(["notebook.create", "memo.create"]));
       mergeMemoIdMappings(memoIdMappings, creates.memoIdMappings);
       mergeSyncedMemos(syncedMemos, creates.syncedMemos);
       phase = "remap_created_resources";
@@ -1203,9 +1160,9 @@ export const discardDesktopConflicts = async () => {
       // Replace the local conflicted draft with the authoritative remote memo
       // before removing the queue item. Keep the conflict on read failures
       // unless the server confirms that the note no longer exists.
-      let remote: Awaited<ReturnType<typeof syncApi.getMemo>>;
+      let remote: Awaited<ReturnType<typeof api.getMemo>>;
       try {
-        remote = await syncApi.getMemo(item.entityId, { includeDeleted: true });
+        remote = await api.getMemo(item.entityId, { includeDeleted: true });
       } catch (error) {
         if (!(error instanceof ApiRequestError) || error.status !== 404) throw error;
         // Explicit discard can resolve a conflict left behind after the note
@@ -1232,7 +1189,7 @@ export const discardDesktopConflicts = async () => {
  * store with the authoritative cloud memo.
  */
 export const discardDesktopMemoConflict = async (memoId: string) => {
-  const remote = await syncApi.getMemo(memoId, { includeDeleted: true });
+  const remote = await api.getMemo(memoId, { includeDeleted: true });
   await request("sync.apply", {
     changes: [{ entityType: "memo", operation: "upsert", entityId: remote.memo.id, memo: remote.memo, notebook: null }],
   });

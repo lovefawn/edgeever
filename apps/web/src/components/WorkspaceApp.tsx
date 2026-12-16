@@ -74,7 +74,6 @@ import {
   getNotebookMoveOptions,
   getMemoIdsNeedingMove,
   getCreateMemoNotebookId,
-  shouldFollowMovedMemoSelection,
   resolveSelectionMoveTargetNotebookId,
   readMemoSortPreference,
   writeMemoSortPreference,
@@ -127,7 +126,6 @@ import { useMemoLinkNavigation } from "@/hooks/useMemoLinkNavigation";
 import { useMemoSelectionReconciliation } from "@/hooks/useMemoSelectionReconciliation";
 import { useNotebookSelectionReconciliation } from "@/hooks/useNotebookSelectionReconciliation";
 import { useWorkspaceQueuedSync } from "@/hooks/useWorkspaceQueuedSync";
-import { useNotebookBatchActions } from "@/hooks/useNotebookBatchActions";
 import { useWorkspaceMemoRemoval } from "@/hooks/useWorkspaceMemoRemoval";
 import { useWorkspaceNoteWindows } from "@/hooks/useWorkspaceNoteWindows";
 import { useWorkspacePaneResize } from "@/hooks/useWorkspacePaneResize";
@@ -145,7 +143,6 @@ import {
 } from "@/lib/desktop-workspace-restore";
 import { EditorPaneErrorBoundary, EditorRecoveryPane } from "./EditorPaneErrorBoundary";
 import { NoteInSeparateWindowPane } from "./NoteInSeparateWindowPane";
-import { NotebookBatchActionDialog } from "./NotebookBatchActionDialog";
 import { isMarkdownFile, readMarkdownFile } from "@/lib/markdown-file-import";
 import { importDesktopScreenshot, type DesktopScreenshotPayload } from "@/lib/desktop-screenshot-import";
 import { importDesktopShare, type DesktopSharePayload } from "@/lib/desktop-share-import";
@@ -276,18 +273,6 @@ export const WorkspaceApp = ({
       memoView,
     }, undefined, preferenceScope);
   }, [memoView, preferenceScope, selectedMemoId, selectedNotebookId, startupNotebookTarget]);
-  const followMovedMemoSelection = useCallback((memo: Pick<MemoDetail, "id" | "notebookId">) => {
-    if (!shouldFollowMovedMemoSelection({
-      memoId: memo.id,
-      targetNotebookId: memo.notebookId,
-      selectedMemoId: selectedMemoIdRef.current,
-      selectedNotebookId,
-      memoView,
-    })) return;
-    // Keep the moved note selected while the destination notebook list loads.
-    pendingQuickSwitcherMemoIdRef.current = memo.id;
-    setSelectedNotebookId(memo.notebookId);
-  }, [memoView, selectedNotebookId, setSelectedNotebookId]);
   const creatingMemoSelectionRef = useRef(false);
   const createMemoInFlightRef = useRef(false);
   const memoDocumentActionIdRef = useRef(0);
@@ -793,13 +778,6 @@ export const WorkspaceApp = ({
   const savedTemplates = templatesQuery.data?.templates ?? [];
 
   const notebooks = notebooksQuery.data?.notebooks ?? [];
-  const notebookBatch = useNotebookBatchActions({
-    repository,
-    notebooks,
-    locale: i18n.resolvedLanguage ?? i18n.language,
-    onRefresh: async () => { await refreshWorkspaceFromServer("manual"); },
-    onNoteMoved: (memoId, notebookId) => { followMovedMemoSelection({ id: memoId, notebookId }); },
-  });
   useEffect(() => {
     if (!startupNotebookTarget) return;
     if (selectedNotebookId || selectedMemoId || pendingQuickSwitcherMemoIdRef.current || selectedTag || memoView !== "notebook") {
@@ -1189,9 +1167,7 @@ export const WorkspaceApp = ({
   }, [mobilePullToRefreshActive, refreshLatestMemos]);
 
   useWorkspaceSyncLifecycle({
-    // Keep retrying while any local item is still pending or failed; a hung or
-    // interrupted upload can otherwise leave a queued item without new events.
-    failedSyncCount: syncSummary.error + syncSummary.pending,
+    failedSyncCount: syncSummary.error,
     backgroundRefreshKey: localDataScope,
     refreshWorkspace: refreshWorkspaceFromServer,
     runQueuedSync,
@@ -1775,7 +1751,6 @@ export const WorkspaceApp = ({
     retry: false,
   });
   const saveTableSnapshot = async (memo: MemoDetail, syncPages?: boolean) => {
-    followMovedMemoSelection(memo);
     await putLocalMemo(localDataScope, memo);
     cacheMemoDetail(queryClient, memo, "notebook");
     updateMemoSummaryInLists(queryClient, memoToSummary(memo));
@@ -3484,9 +3459,6 @@ export const WorkspaceApp = ({
                   onDeleteNotebook={handleDeleteNotebook}
                   onMoveNotebook={handleMoveNotebook}
                   onMoveMemos={handleMoveDraggedMemos}
-                  onCleanupDuplicates={(notebook) => void notebookBatch.openDuplicates(notebook)}
-                  onSmartClassify={(notebook) => void notebookBatch.openClassify(notebook)}
-                  onSmartTags={(notebook) => void notebookBatch.openTags(notebook)}
                   onBackToList={handleSelectAllMemos}
                   showSharedWithMe={showSharedWithMeEntry}
                   onOpenSharedWithMe={handleOpenSharedWithMe}
@@ -3846,7 +3818,6 @@ export const WorkspaceApp = ({
                             await restoreMemoMutation.mutateAsync(memoId);
                           }}
                           onSaved={async (memo) => {
-                            followMovedMemoSelection(memo);
                             await putLocalMemo(localDataScope, memo);
                             cacheMemoDetail(queryClient, memo, memoView);
                             updateMemoSummaryInLists(queryClient, memoToSummary(memo));
@@ -3899,7 +3870,6 @@ export const WorkspaceApp = ({
                           }}
                           onOpenCompanionNote={handleOpenPluginNote}
                           onSaved={async (memo) => {
-                            followMovedMemoSelection(memo);
                             await putLocalMemo(localDataScope, memo);
                             cacheMemoDetail(queryClient, memo, memoView);
                             updateMemoSummaryInLists(queryClient, memoToSummary(memo));
@@ -3926,7 +3896,6 @@ export const WorkspaceApp = ({
                           onOpenExecutionCenter={handleOpenExecutionCenter}
                           onToggleDesktopFocusMode={toggleDesktopFocusMode}
                           onSaved={async (memo) => {
-                            followMovedMemoSelection(memo);
                             await putLocalMemo(localDataScope, memo);
                             cacheMemoDetail(queryClient, memo, memoView);
                             updateMemoSummaryInLists(queryClient, memoToSummary(memo));
@@ -3962,7 +3931,6 @@ export const WorkspaceApp = ({
                           }}
                           onOpenCompanionNote={handleOpenPluginNote}
                           onSaved={async (memo) => {
-                            followMovedMemoSelection(memo);
                             await putLocalMemo(localDataScope, memo);
                             cacheMemoDetail(queryClient, memo, memoView);
                             updateMemoSummaryInLists(queryClient, memoToSummary(memo));
@@ -4070,7 +4038,6 @@ export const WorkspaceApp = ({
                       setActivePane("memos");
                     }}
                     onSaved={async (memo) => {
-                      followMovedMemoSelection(memo);
                       await putLocalMemo(localDataScope, memo);
                       cacheMemoDetail(queryClient, memo, memoView);
                       updateMemoSummaryInLists(queryClient, memoToSummary(memo));
@@ -4177,14 +4144,6 @@ export const WorkspaceApp = ({
         onCloseListShareMemo={() => setListShareMemoId(null)}
         requestedPluginPanel={requestedPluginPanel}
         onClosePluginPanel={() => setRequestedPluginPanel(null)}
-      />
-      <NotebookBatchActionDialog
-        state={notebookBatch.state}
-        onConfirmDuplicates={() => void notebookBatch.confirmDuplicateCleanup()}
-        onConfirmClassify={() => void notebookBatch.confirmClassify()}
-        onConfirmTags={() => void notebookBatch.confirmTags()}
-        onCancel={notebookBatch.cancel}
-        onClose={notebookBatch.close}
       />
       {(visibleActivePane !== "editor" || showMobileSettingsNav) && !memoSelectionModeActive && (
         <MobileBottomNav

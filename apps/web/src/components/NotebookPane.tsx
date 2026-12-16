@@ -19,18 +19,14 @@ import {
   Network,
   Puzzle,
   Rss,
-  FolderInput,
   Sparkles,
   LayoutTemplate,
-  MoreHorizontal,
   GitFork,
   Component,
   PieChart,
   Table2,
   BookPlus,
   ArrowDownWideNarrow,
-  CopyX,
-  Tags,
   Notebook as NotebookIcon,
   Tag,
   Paperclip,
@@ -58,14 +54,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
 import { ClipboardCopyNotice } from "./ClipboardCopyNotice";
-import { SidebarStarMilestoneCard } from "./SidebarStarMilestoneCard";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { NotebookTreeItem } from "./NotebookTreeItem";
 import { api, getConfiguredDesktopApiBaseUrl } from "@/lib/api";
@@ -633,9 +622,6 @@ export const NotebookPane = ({
   onDeleteNotebook,
   onMoveNotebook,
   onMoveMemos,
-  onCleanupDuplicates,
-  onSmartClassify,
-  onSmartTags,
   onBackToList,
   onOpenSharedWithMe,
   showSharedWithMe = false,
@@ -677,9 +663,6 @@ export const NotebookPane = ({
   onDeleteNotebook: (notebook: Notebook) => void;
   onMoveNotebook: (notebookId: string, targetNotebookId: string, position: NotebookDropPosition) => void;
   onMoveMemos: (memoIds: string[], targetNotebookId: string) => void;
-  onCleanupDuplicates: (notebook?: Notebook | null) => void;
-  onSmartClassify: (notebook?: Notebook | null) => void;
-  onSmartTags: (notebook?: Notebook | null) => void;
   onBackToList: () => void;
   onOpenSharedWithMe?: () => void;
   showSharedWithMe?: boolean;
@@ -995,108 +978,58 @@ export const NotebookPane = ({
           )}
         </nav>
 
-        <ContextMenu>
-          <ContextMenuTrigger asChild>
-            <div className="group mb-2 flex items-center justify-between gap-2">
-              <SidebarSectionLabel
-                icon={<NotebookIcon className="h-4 w-4" />}
-                label={t("notebookPane.notebooks")}
-                collapsed={notebookSectionCollapsed}
-                collapsible={!isLoading && tree.length > 0}
-                onToggle={handleToggleNotebookSection}
-                toggleLabel={t(notebookSectionCollapsed ? "notebookPane.expandNotebooks" : "notebookPane.collapseNotebooks")}
-              />
-              <div className="flex items-center gap-1 opacity-100 transition-opacity duration-200 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
-                <button
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition-colors duration-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70"
-                  type="button"
-                  title={t("notebookPane.newNotebook")}
-                  aria-label={t("notebookPane.newNotebook")}
-                  onClick={handleCreateRootNotebook}
-                >
-                  <BookPlus className="h-3.5 w-3.5" />
-                </button>
-                <DropdownMenu>
-                  <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition-colors duration-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70"
-                            type="button"
-                            aria-label={t("notebookPane.sortTitle", { label: activeNotebookSortLabel })}
-                          >
-                            <ArrowDownWideNarrow className="h-3.5 w-3.5" />
-                          </button>
-                        </DropdownMenuTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom">
-                        {t("notebookPane.sortTitle", { label: activeNotebookSortLabel })}
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  <DropdownMenuContent align="end" className="w-36">
-                    {notebookSortOptions.map((option) => (
-                      <DropdownMenuCheckboxItem
-                        key={option.value}
-                        checked={notebookSortMode === option.value}
-                        onSelect={() => setNotebookSortMode(option.value)}
+        <div className="group mb-2 flex items-center justify-between gap-2">
+          <SidebarSectionLabel
+            icon={<NotebookIcon className="h-4 w-4" />}
+            label={t("notebookPane.notebooks")}
+            collapsed={notebookSectionCollapsed}
+            collapsible={!isLoading && tree.length > 0}
+            onToggle={handleToggleNotebookSection}
+            toggleLabel={t(notebookSectionCollapsed ? "notebookPane.expandNotebooks" : "notebookPane.collapseNotebooks")}
+          />
+          <div className="flex items-center gap-1 opacity-100 transition-opacity duration-200 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+            <button
+              className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition-colors duration-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70"
+              type="button"
+              title={t("notebookPane.newNotebook")}
+              aria-label={t("notebookPane.newNotebook")}
+              onClick={handleCreateRootNotebook}
+            >
+              <BookPlus className="h-3.5 w-3.5" />
+            </button>
+            <DropdownMenu>
+              <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition-colors duration-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70"
+                        type="button"
+                        aria-label={t("notebookPane.sortTitle", { label: activeNotebookSortLabel })}
                       >
-                        {option.label}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <DropdownMenu>
-                  <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition-colors duration-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70"
-                            type="button"
-                            aria-label={t("notebookTree.actionsAria", { name: t("notebookPane.notebooks") })}
-                          >
-                            <MoreHorizontal className="h-3.5 w-3.5" />
-                          </button>
-                        </DropdownMenuTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom">{t("notebookTree.actions")}</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  <DropdownMenuContent align="end" className="w-48">
-                    <DropdownMenuItem className="gap-2" onSelect={() => onCleanupDuplicates(null)}>
-                      <CopyX className="h-4 w-4" />
-                      {t("notebookBatch.cleanupDuplicates")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem className="gap-2" onSelect={() => onSmartClassify(null)}>
-                      <FolderInput className="h-4 w-4" />
-                      {t("notebookBatch.smartClassify")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem className="gap-2" onSelect={() => onSmartTags(null)}>
-                      <Tags className="h-4 w-4" />
-                      {t("notebookBatch.smartTags")}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
-          </ContextMenuTrigger>
-          <ContextMenuContent className="w-48 bg-card border border-slate-200 rounded-md py-1 shadow-md">
-            <ContextMenuItem className="gap-2" onSelect={() => onCleanupDuplicates(null)}>
-              <CopyX className="h-4 w-4" />
-              {t("notebookBatch.cleanupDuplicates")}
-            </ContextMenuItem>
-            <ContextMenuItem className="gap-2" onSelect={() => onSmartClassify(null)}>
-              <FolderInput className="h-4 w-4" />
-              {t("notebookBatch.smartClassify")}
-            </ContextMenuItem>
-            <ContextMenuItem className="gap-2" onSelect={() => onSmartTags(null)}>
-              <Tags className="h-4 w-4" />
-              {t("notebookBatch.smartTags")}
-            </ContextMenuItem>
-          </ContextMenuContent>
-        </ContextMenu>
+                        <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    {t("notebookPane.sortTitle", { label: activeNotebookSortLabel })}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+              <DropdownMenuContent align="end" className="w-36">
+                {notebookSortOptions.map((option) => (
+                  <DropdownMenuCheckboxItem
+                    key={option.value}
+                    checked={notebookSortMode === option.value}
+                    onSelect={() => setNotebookSortMode(option.value)}
+                  >
+                    {option.label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
 
         {notebookSectionCollapsed ? null : isLoading ? (
           <div className="mb-4 px-2 py-3 text-sm text-slate-500">{t("notebookPane.loading")}</div>
@@ -1118,9 +1051,6 @@ export const NotebookPane = ({
                 onDeleteNotebook={onDeleteNotebook}
                 onMoveNotebook={handleMoveNotebook}
                 onMoveMemos={onMoveMemos}
-                onCleanupDuplicates={(notebook) => onCleanupDuplicates(notebook)}
-                onSmartClassify={(notebook) => onSmartClassify(notebook)}
-                onSmartTags={(notebook) => onSmartTags(notebook)}
                 onDragScroll={handleNotebookScrollDragOver}
                 collapsedNotebookIds={collapsedNotebookIds}
                 onOpenChange={handleNotebookOpenChange}
@@ -1246,13 +1176,6 @@ export const NotebookPane = ({
           </div>
         </TooltipProvider>
       ) : (
-      <>
-      <SidebarStarMilestoneCard
-        notebooks={notebooks}
-        isLoading={isLoading}
-        demoMode={demoMode}
-        collapsed={collapsed}
-      />
       <footer className="edgeever-workspace-sidebar-footer border-t border-[var(--workspace-divider)] px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
         <div className="space-y-1">
           {!window.edgeeverDesktop?.isAvailable && (
@@ -1299,7 +1222,6 @@ export const NotebookPane = ({
           </div>
         </div>
       </footer>
-      </>
       )}
       {idCopyNotice && (
         <ClipboardCopyNotice status={idCopyNotice.status}>
