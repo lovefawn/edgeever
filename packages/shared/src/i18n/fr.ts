@@ -686,6 +686,8 @@ export const fr = {
     }
   },
   login: {
+    rememberPassword: "Mémoriser le mot de passe",
+    rememberPasswordHint: "Enregistre votre identifiant et votre mot de passe dans le stockage sécurisé du système pour cette instance uniquement.",
     title: "Se connecter à EdgeEver",
     subtitle: "Votre espace de notes personnel auto-hébergé",
     username: "Nom d'utilisateur",
@@ -1138,6 +1140,23 @@ export const fr = {
       pullNotes: "Tirez pour actualiser",
       pullPage: "Tirez pour actualiser la page"
     }
+  },
+  notebookBatch: {
+    cleanupDuplicates: "Nettoyer les notes en double",
+    smartClassify: "Classification intelligente",
+    smartTags: "Étiquettes intelligentes",
+    allNotebooks: "Tous les carnets",
+    loadingNotes: "Lecture des notes…",
+    confirmClassify: "Classer {{count}} notes et déplacer chacune dans le carnet le plus approprié.",
+    confirmTags: "Générer et ajouter des étiquettes intelligentes pour {{count}} notes.",
+    start: "Commencer",
+    failed: "L’opération a échoué. Réessayez.",
+    classifying: "Classification des notes…",
+    tagging: "Génération des étiquettes intelligentes…",
+    classifyDone: "Classification terminée : {{moved}} déplacées, {{unchanged}} inchangées, {{failed}} échouées.",
+    tagsDone: "Étiquettes intelligentes terminées : {{updated}} mises à jour, {{unchanged}} inchangées, {{failed}} échouées.",
+    cancelled: "Annulé. {{completed}} / {{total}} notes traitées.",
+    noNotes: "Aucune note à traiter dans ce périmètre.",
   },
   notebookPane: {
     sharedWithMe: "Partagé avec moi",
@@ -1810,6 +1829,7 @@ export const fr = {
     demoDisabled: "Le stockage d'objets ne peut pas être modifié sur l'instance de démonstration."
   },
   aiModel: {
+    jevUnavailable: "Cette instance ne prend pas encore en charge les paramètres du modèle JEV. Mettez à jour l’instance et réessayez.",
     jevTitle: "Modèle JEV",
     jevDescription: "Utilise le modèle TypeSafe Jev System One pour classer les notes dans le seul carnet le plus approprié.",
     jevConfigured: "Configuré",

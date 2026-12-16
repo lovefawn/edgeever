@@ -686,6 +686,8 @@ export const de = {
     }
   },
   "login": {
+    "rememberPassword": "Passwort speichern",
+    "rememberPasswordHint": "Speichert Benutzername und Passwort für diese Instanz im sicheren Systemspeicher.",
     "title": "Bei EdgeEver anmelden",
     "subtitle": "Dein persönlicher, selbst gehosteter Notizen-Arbeitsbereich",
     "username": "Benutzername",
@@ -1138,6 +1140,23 @@ export const de = {
       "pullNotes": "Zum Aktualisieren nach unten ziehen",
       "pullPage": "Zum Aktualisieren der Seite nach unten ziehen"
     }
+  },
+  "notebookBatch": {
+    "cleanupDuplicates": "Doppelte Notizen bereinigen",
+    "smartClassify": "Intelligent klassifizieren",
+    "smartTags": "Intelligente Tags",
+    "allNotebooks": "Alle Notizbücher",
+    "loadingNotes": "Notizen werden gelesen…",
+    "confirmClassify": "{{count}} Notizen klassifizieren und jede in das passendste Notizbuch verschieben.",
+    "confirmTags": "Intelligente Tags für {{count}} Notizen erzeugen und anhängen.",
+    "start": "Starten",
+    "failed": "Der Vorgang ist fehlgeschlagen. Versuche es erneut.",
+    "classifying": "Notizen werden klassifiziert…",
+    "tagging": "Intelligente Tags werden erzeugt…",
+    "classifyDone": "Klassifizierung abgeschlossen: {{moved}} verschoben, {{unchanged}} unverändert, {{failed}} fehlgeschlagen.",
+    "tagsDone": "Intelligente Tags abgeschlossen: {{updated}} aktualisiert, {{unchanged}} unverändert, {{failed}} fehlgeschlagen.",
+    "cancelled": "Abgebrochen. {{completed}} / {{total}} Notizen verarbeitet.",
+    "noNotes": "In diesem Bereich gibt es keine Notizen zu verarbeiten.",
   },
   "notebookPane": {
     sharedWithMe: "Für mich freigegeben",
@@ -1810,6 +1829,7 @@ export const de = {
     "demoDisabled": "Objektspeicher kann auf der Demo-Instanz nicht geändert werden."
   },
   "aiModel": {
+    "jevUnavailable": "Diese Instanz unterstützt die JEV-Modelleinstellungen noch nicht. Aktualisiere die Instanz und versuche es erneut.",
     "jevTitle": "JEV-Modell",
     "jevDescription": "Nutzt das TypeSafe Jev System One Modell, um Notizen in das einzige am besten passende Notizbuch einzuordnen.",
     "jevConfigured": "Konfiguriert",

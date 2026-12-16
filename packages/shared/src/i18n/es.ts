@@ -686,6 +686,8 @@ export const es = {
     }
   },
   "login": {
+    "rememberPassword": "Recordar contraseña",
+    "rememberPasswordHint": "Guarda tu usuario y contraseña en el almacenamiento seguro del sistema solo para esta instancia.",
     "title": "Iniciar sesión en EdgeEver",
     "subtitle": "Tu espacio personal de notas autohospedado",
     "username": "Nombre de usuario",
@@ -1138,6 +1140,23 @@ export const es = {
       "pullNotes": "Desliza hacia abajo para actualizar",
       "pullPage": "Desliza hacia abajo para actualizar la página"
     }
+  },
+  "notebookBatch": {
+    "cleanupDuplicates": "Limpiar notas duplicadas",
+    "smartClassify": "Clasificación inteligente",
+    "smartTags": "Etiquetas inteligentes",
+    "allNotebooks": "Todos los cuadernos",
+    "loadingNotes": "Leyendo notas…",
+    "confirmClassify": "Clasificará {{count}} notas y moverá cada una a su cuaderno más adecuado.",
+    "confirmTags": "Generará y añadirá etiquetas inteligentes para {{count}} notas.",
+    "start": "Empezar",
+    "failed": "La operación falló. Inténtalo de nuevo.",
+    "classifying": "Clasificando notas…",
+    "tagging": "Generando etiquetas inteligentes…",
+    "classifyDone": "Clasificación completada: {{moved}} movidas, {{unchanged}} sin cambios, {{failed}} fallidas.",
+    "tagsDone": "Etiquetas inteligentes completadas: {{updated}} actualizadas, {{unchanged}} sin cambios, {{failed}} fallidas.",
+    "cancelled": "Cancelado. Procesadas {{completed}} / {{total}} notas.",
+    "noNotes": "No hay notas que procesar en este ámbito.",
   },
   "notebookPane": {
     sharedWithMe: "Compartido conmigo",
@@ -1810,6 +1829,7 @@ export const es = {
     "demoDisabled": "El almacenamiento de objetos no se puede modificar en la instancia de demostración."
   },
   "aiModel": {
+    "jevUnavailable": "Esta instancia aún no admite la configuración del modelo JEV. Actualiza la instancia e inténtalo de nuevo.",
     "jevTitle": "Modelo JEV",
     "jevDescription": "Usa el modelo TypeSafe Jev System One para clasificar notas en el único cuaderno más adecuado.",
     "jevConfigured": "Configurado",
