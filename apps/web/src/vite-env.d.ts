@@ -45,6 +45,12 @@ interface DesktopMenuBarState {
   error?: "invalid" | "saveFailed";
 }
 
+interface DesktopAutoUpdateState {
+  supported: boolean;
+  autoUpdateEnabled: boolean;
+  error?: "invalid" | "saveFailed";
+}
+
 /** A main-window sync result for the note shown in a note window. */
 interface DesktopNoteWindowSyncUpdate {
   failed: number;
@@ -87,7 +93,6 @@ interface EdgeEverDesktopBridge {
   }): Promise<{ url: string } | { fallback: true }>;
   publicNetworkFetch(requestId: string, input: import("@edgeever/shared").PluginPublicFetchRequest): Promise<import("@edgeever/shared").PluginPublicFetchResponse>;
   cancelPublicNetworkFetch(requestId: string): Promise<void>;
-  resolveVideoShortUrl?(url: string): Promise<{ resolvedUrl: string } | null>;
   openAiProviderStream(requestId: string, input: {
     url: string;
     method?: string;
@@ -127,6 +132,8 @@ interface EdgeEverDesktopBridge {
   setScreenshotShortcut(binding: DesktopGlobalShortcutBinding | null): Promise<DesktopGlobalShortcutState>;
   loginItem(): Promise<DesktopLoginItemState | null>;
   setLoginItem(patch: { openAtLogin?: boolean; launchMode?: "window" | "tray" }): Promise<DesktopLoginItemState | null>;
+  autoUpdate?(): Promise<DesktopAutoUpdateState | null>;
+  setAutoUpdate?(patch: { autoUpdateEnabled?: boolean }): Promise<DesktopAutoUpdateState | null>;
   menuBar?(): Promise<DesktopMenuBarState | null>;
   setMenuBar?(patch: {
     autoHideMenuBar?: boolean;

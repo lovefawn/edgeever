@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld("edgeeverDesktop", Object.freeze({
   setScreenshotShortcut: (binding) => ipcRenderer.invoke("desktop:set-screenshot-shortcut", binding),
   loginItem: () => ipcRenderer.invoke("desktop:login-item"),
   setLoginItem: (patch) => ipcRenderer.invoke("desktop:set-login-item", patch),
+  autoUpdate: () => ipcRenderer.invoke("desktop:auto-update"),
+  setAutoUpdate: (patch) => ipcRenderer.invoke("desktop:set-auto-update", patch),
   menuBar: () => ipcRenderer.invoke("desktop:menu-bar"),
   setMenuBar: (patch) => ipcRenderer.invoke("desktop:set-menu-bar", patch),
   captureGlobalShortcut: (capturing) => ipcRenderer.invoke("desktop:capture-global-shortcut", capturing),
@@ -74,7 +76,6 @@ contextBridge.exposeInMainWorld("edgeeverDesktop", Object.freeze({
   uploadImgBedImage: (input) => ipcRenderer.invoke("desktop:imgbed-upload", input),
   publicNetworkFetch: (requestId, input) => ipcRenderer.invoke("desktop:public-network-fetch", requestId, input),
   cancelPublicNetworkFetch: async (requestId) => { ipcRenderer.send("desktop:cancel-public-network-fetch", requestId); },
-  resolveVideoShortUrl: (url) => ipcRenderer.invoke("desktop:resolve-video-short-url", url),
   openAiProviderStream: (requestId, input) => ipcRenderer.invoke("desktop:ai-direct-open", requestId, input),
   cancelAiProviderStream: (requestId) => { ipcRenderer.send("desktop:ai-direct-cancel", requestId); },
   onAiProviderStreamChunk: (callback) => {

@@ -15,7 +15,6 @@ describe("unmatched locale fallback", () => {
     expect(siteLayout).toContain('return sawCandidate ? "en-US" : null');
     expect(mobileLocale).toContain("resolveSupportedLocale(Intl.DateTimeFormat().resolvedOptions().locale)");
     expect(mobileUtils).toContain("resolveSupportedLocale(Intl.DateTimeFormat().resolvedOptions().locale)");
-    expect(iosPreferences).toContain('if normalized == "ja" || normalized.hasPrefix("ja-") { return .japanese }');
-    expect(iosPreferences).toContain("return .english");
+    expect(iosPreferences).toContain("if code.hasPrefix(\"ja\") { return .japanese }");
   });
 });

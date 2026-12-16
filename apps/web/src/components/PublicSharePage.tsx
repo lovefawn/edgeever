@@ -35,7 +35,6 @@ import { applyEditorBodyFontPreference } from "@/lib/editor-body-font";
 import { createEdgeEverMathematics } from "@edgeever/shared/mathematics";
 import { PdfAttachment } from "@/components/editor/PdfAttachment";
 import { FileAttachment } from "@/components/editor/FileAttachment";
-import { createVideoEmbedExtension } from "@/components/editor/VideoEmbedNode";
 import { NotebookSiteCodeBlock } from "./NotebookSiteCodeBlock";
 import { NotebookSiteArticleTools } from "./NotebookSiteArticleTools";
 import { PublicArticleOutline } from "./PublicArticleOutline";
@@ -101,7 +100,6 @@ const SharedRichText = ({ content, site = false }: { content: PublicMemoShare["c
   const { t } = useTranslation();
   const [imagePreview, setImagePreview] = useState<{ alt: string; url: string } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const videoEmbedExtension = useMemo(() => createVideoEmbedExtension(), []);
   const editor = useEditor({
     extensions: [
       ...createEdgeEverDocumentExtensions({
@@ -110,7 +108,6 @@ const SharedRichText = ({ content, site = false }: { content: PublicMemoShare["c
         image: SharedImage.configure({ allowBase64: false, inline: false }),
         pdf: PdfAttachment,
         file: FileAttachment,
-        videoEmbed: videoEmbedExtension,
         table: { table: { renderWrapper: true } },
       }),
       (site ? SiteCodeBlock : EdgeEverCodeBlock).configure({ lowlight: codeBlockLowlight, defaultLanguage: "plaintext" }),
@@ -173,12 +170,10 @@ const SharedDocument = ({
   locale,
   body,
   site = false,
-  resourceBasePath,
 }: {
   locale: SupportedLocale;
   body: PublicShareBody;
   site?: boolean;
-  resourceBasePath?: string;
 }) => {
   const { resolvedTheme } = useAppearanceTheme();
   if (body.type === "infographic") {
@@ -197,13 +192,7 @@ const SharedDocument = ({
           </div>
         }
       >
-        <ReadOnlyX6Diagram
-          diagram={body.diagram}
-          locale={locale}
-          theme={site ? resolvedTheme : "light"}
-          controls={site}
-          resourceBasePath={resourceBasePath}
-        />
+        <ReadOnlyX6Diagram diagram={body.diagram} locale={locale} theme={site ? resolvedTheme : "light"} controls={site} />
       </Suspense>
     );
   }
@@ -509,7 +498,6 @@ export const PublicShareArticle = ({
                 locale={resolveSupportedLocale(i18n.resolvedLanguage || i18n.language)}
                 body={body}
                 site={layout === "site"}
-                resourceBasePath={access?.resourceBasePath ?? `/api/public/shares/${encodeURIComponent(token)}/resources`}
               />
             </CodeCollapseMinLinesContext.Provider>
           </AllCodeBlocksCollapseContext.Provider>

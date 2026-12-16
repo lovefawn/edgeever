@@ -14,7 +14,6 @@ export const diagramEditorSnapshot = (title: string, document: DiagramDocument) 
     nodes: document.nodes.map((node) => ({
       id: node.id, label: node.label, x: node.x, y: node.y, shape: node.shape,
       parentId: node.parentId, resourceIcon: node.resourceIcon,
-      imageResourceId: node.imageResourceId, imageWidth: node.imageWidth, imageHeight: node.imageHeight,
       ...(node.shape === "boundary" ? { width: node.width, height: node.height } : {}),
     })),
     edges: document.edges.map((edge) => ({
